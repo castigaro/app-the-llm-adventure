@@ -21,11 +21,12 @@ import com.appsonar.thellmadventure.world.Way
  * rewards of the stages before it, hints up to it and whatever locks and
  * recipes open up from there.
  *
- * Consumption: a recipe uses up its inputs unless they are tools. An item
- * that a stage must use up (every way crafts it away) cannot serve a later
- * stage that needs it on every way, nor a lock opener needed after that.
- * Steps stay done once done, so a step repeated from an earlier stage and
- * owning the item never count as such a need.
+ * Consumption: a recipe uses up its inputs unless they are tools, and it
+ * must use up at least one. Checked per way: an item that a way crafts away
+ * cannot serve a later stage that needs it on every way, nor the opener of
+ * a lock needed after that (a secret's lock counts when the stage leaves no
+ * way around it). Steps stay done once done, so a step done for sure
+ * earlier or on that same way, and owning the item, never count as a need.
  */
 object PlotValidator {
 
@@ -240,21 +241,16 @@ object PlotValidator {
         fun usedUp(recipe: PlotRecipe) = recipe.inputs.filter { plot.element(it)?.role != ItemRole.TOOL }
         fun crafts(way: Way) = way.blocks.filterIsInstance<Block.Craft>().mapNotNull { plot.recipe(it.recipeId) }
 
-        // Where an item is used up for sure, and the blocks done for sure before each stage.
-        val usedUpAt = linkedMapOf<String, Int>()
+        plot.recipes.filter { it.inputs.size == 2 && usedUp(it).isEmpty() }.forEach {
+            errors.add("Rezept ${it.id} verbraucht nichts: mindestens eine Zutat darf kein Werkzeug sein")
+        }
+
+        // The blocks done for sure before each stage (every way of an earlier stage has them).
         val doneBefore = mutableListOf<Set<String>>()
         var done = emptySet<String>()
-        plot.stages.forEachIndexed { index, stage ->
+        plot.stages.forEach { stage ->
             doneBefore.add(done)
-            if (stage.ways.isEmpty()) return@forEachIndexed
-            stage.ways.forEach { way ->
-                crafts(way).flatMap(::usedUp).groupBy { it }.filterValues { it.size > 1 }.keys.forEach { id ->
-                    errors.add("Etappe ${index + 1}: „${plot.label(id)}“ kann nur einmal verbraucht werden")
-                }
-            }
-            stage.ways.map { way -> crafts(way).flatMap(::usedUp).toSet() }.reduce { a, b -> a intersect b }
-                .forEach { usedUpAt.putIfAbsent(it, index) }
-            done = done + stage.ways.map { way -> way.blocks.map { it.key }.toSet() }.reduce { a, b -> a intersect b }
+            if (stage.ways.isNotEmpty()) done = done + stage.ways.map { way -> way.blocks.map { it.key }.toSet() }.reduce { a, b -> a intersect b }
         }
 
         fun needs(block: Block, item: String, doneKeys: Set<String>): Boolean {
@@ -265,27 +261,38 @@ object PlotValidator {
                 else -> false
             }
         }
-
-        plot.stages.forEachIndexed { index, stage ->
-            if (stage.ways.isEmpty()) return@forEachIndexed
-            usedUpAt.filterValues { it < index }.forEach { (item, at) ->
-                if (stage.ways.all { way -> way.blocks.any { needs(it, item, doneBefore[index]) } }) {
-                    errors.add(
-                        "„${plot.label(item)}“ wird in Etappe ${at + 1} verbraucht, Etappe ${index + 1} braucht es danach noch"
-                    )
-                }
-            }
+        val openedByReward = plot.stages.flatMap { it.rewards }.filterIsInstance<Reward.OpenLock>().map { it.targetId }.toSet()
+        // The stage that first needs a lock; -1 for a lock no stage needs (a secret).
+        fun firstNeed(lock: com.appsonar.thellmadventure.world.Lock): Int = plot.stages.indexOfFirst { stage ->
+            stage.ways.any { way -> way.blocks.any { block -> refsOf(plot, block).any { it == lock.id || it in lock.content } } }
         }
 
-        plot.locks.forEach { lock ->
-            if (plot.stages.any { stage -> stage.rewards.any { it is Reward.OpenLock && it.targetId == lock.id } }) return@forEach
-            val first = plot.stages.indexOfFirst { stage ->
-                stage.ways.any { way -> way.blocks.any { block -> refsOf(plot, block).any { it == lock.id || it in lock.content } } }
-            }
-            if (first < 0) return@forEach
-            usedUpAt.filterValues { it < first }.forEach { (item, at) ->
-                if (lock.opener.any { needs(it, item, doneBefore[first]) }) {
-                    errors.add("Schloss „${lock.name.ifBlank { lock.id }}“ braucht „${plot.label(item)}“, das in Etappe ${at + 1} verbraucht wird")
+        plot.stages.forEachIndexed { index, stage ->
+            val several = stage.ways.size > 1
+            stage.ways.forEachIndexed { wayIndex, way ->
+                val gone = crafts(way).flatMap(::usedUp)
+                gone.groupBy { it }.filterValues { it.size > 1 }.keys.forEach { id ->
+                    errors.add("Etappe ${index + 1}: „${plot.label(id)}“ kann nur einmal verbraucht werden")
+                }
+                // What the player did on this way counts as done, whatever later stages need again.
+                val wayKeys = way.blocks.map { it.key }.toSet()
+                val where = "Etappe ${index + 1}" + if (several) " (Weg ${wayIndex + 1})" else ""
+                gone.distinct().forEach { item ->
+                    for (later in index + 1 until plot.stages.size) {
+                        val ways = plot.stages[later].ways
+                        if (ways.isNotEmpty() && ways.all { w -> w.blocks.any { needs(it, item, doneBefore[later] + wayKeys) } }) {
+                            errors.add("„${plot.label(item)}“ wird in $where verbraucht, Etappe ${later + 1} braucht es danach noch")
+                        }
+                    }
+                    plot.locks.filter { it.id !in openedByReward }.forEach { lock ->
+                        val first = firstNeed(lock)
+                        // A lock no stage needs (a secret) counts when every way of this stage uses the item up.
+                        val atRisk = if (first < 0) stage.ways.all { w -> item in crafts(w).flatMap(::usedUp) } else first > index
+                        val doneKeys = (if (first < 0) done else doneBefore[first]) + wayKeys
+                        if (atRisk && lock.opener.any { needs(it, item, doneKeys) }) {
+                            errors.add("Schloss „${lock.name.ifBlank { lock.id }}“ braucht „${plot.label(item)}“, das in $where verbraucht wird")
+                        }
+                    }
                 }
             }
         }

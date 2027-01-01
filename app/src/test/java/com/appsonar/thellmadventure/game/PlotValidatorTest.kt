@@ -5,6 +5,7 @@ import com.appsonar.thellmadventure.world.ElementKind
 import com.appsonar.thellmadventure.world.ItemRole
 import com.appsonar.thellmadventure.world.Hint
 import com.appsonar.thellmadventure.world.Lock
+import com.appsonar.thellmadventure.world.LockKind
 import com.appsonar.thellmadventure.world.Plot
 import com.appsonar.thellmadventure.world.PlotElement
 import com.appsonar.thellmadventure.world.PlotFixtures
@@ -188,6 +189,42 @@ class PlotValidatorTest {
         stages[2] = stages[2].withWays(listOf(Block.Craft("R1"), Block.Craft("R2"), Block.Use("G5", "X1")))
 
         assertRejected(variant(elements = elements, recipes = recipes, stages = stages), "„Leere Laterne“ kann nur einmal verbraucht werden")
+    }
+
+    @Test
+    fun `a way that uses an item up is checked on its own`() {
+        // Stage 3: way 1 crafts the lantern away, way 2 does without; stage 4 needs the lantern.
+        val stages = base.stages.toMutableList()
+        stages[2] = stages[2].withWays(listOf(Block.Craft("R1"), Block.Use("G5", "X1")), listOf(Block.Use("G6", "X1")))
+        stages[3] = stages[3].withWays(listOf(Block.Use("G2", "X1")))
+
+        assertRejected(variant(stages = stages), "„Leere Laterne“ wird in Etappe 3 (Weg 1) verbraucht, Etappe 4 braucht es danach noch")
+    }
+
+    @Test
+    fun `a lock opener needed later cannot rely on an item used up before`() {
+        // The tower door opens with the lantern instead of by a reward – but stage 3 uses the lantern up.
+        val stages = base.stages.toMutableList()
+        stages[2] = Stage("S3", "Licht im Turm", "…", stages[2].ways, emptyList(), emptyList())
+        val locks = listOf(Lock("L1", LockKind.DOOR, "Tür des Leuchtturms", listOf(Block.Use("G2", "L1")), listOf("G1")), base.locks[1])
+
+        assertRejected(variant(locks = locks, stages = stages), "Schloss „Tür des Leuchtturms“ braucht „Leere Laterne“, das in Etappe 3 verbraucht wird")
+    }
+
+    @Test
+    fun `a secret cannot rely on an item every way uses up`() {
+        val locks = listOf(base.locks[0], Lock("L2", LockKind.CONTAINER, "Versiegelte Flasche", listOf(Block.Use("G3", "L2")), listOf("W2")))
+
+        assertRejected(variant(locks = locks), "Schloss „Versiegelte Flasche“ braucht „Lampenöl“, das in Etappe 3 verbraucht wird")
+    }
+
+    @Test
+    fun `a recipe must use something up`() {
+        val elements = base.elements.map {
+            if (it.id == "G2" || it.id == "G3") PlotElement(it.id, it.kind, it.name, it.description, ItemRole.TOOL) else it
+        }
+
+        assertRejected(variant(elements = elements), "Rezept R1 verbraucht nichts")
     }
 
     @Test
