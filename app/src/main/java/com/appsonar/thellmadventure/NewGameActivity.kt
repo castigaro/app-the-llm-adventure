@@ -160,8 +160,13 @@ class NewGameActivity : AppCompatActivity() {
                     "LlmAdventure",
                     "Story-Synthese fehlgeschlagen: $error / Ursache: ${error.cause}",
                 )
+                // API-Fehler sprechen für sich; sonst den Grund mitnennen,
+                // damit ein Fehlschlag auch ohne Logcat einzuordnen ist.
                 val message = (error as? LlmClient.ApiException)?.message
-                    ?: getString(R.string.newgame_weave_failed)
+                    ?: getString(
+                        R.string.newgame_weave_failed_reason,
+                        (error.message ?: error.javaClass.simpleName).take(200),
+                    )
                 showRetry(message)
             }
         }

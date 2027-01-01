@@ -2,7 +2,9 @@ package com.appsonar.thellmadventure.api
 
 import android.content.Context
 import android.util.Log
+import com.appsonar.common.llm.LlmRequestParams
 import com.appsonar.common.llm.ModelPricing
+import com.appsonar.common.llm.ModelSet
 import com.appsonar.common.llm.ProviderSettings
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -16,7 +18,9 @@ import java.util.concurrent.TimeUnit
 /**
  * Gemeinsamer HTTP-Kern für Anthropic (Messages API) und OpenAI (Chat
  * Completions) — adaptiert von Kap-Krakenzahn, erweitert um:
- *  - [maxTokens] pro Aufruf (Dialog 1024, Raum 2048, Story 4096),
+ *  - maxTokens pro Aufruf (Dialog 1024, Raum 4096, Story/Parzelle 8192);
+ *    gemeint ist die sichtbare Antwort — Denkphase und Token-Reserve regelt
+ *    [LlmRequestParams] je Modell,
  *  - optionale Structured Outputs (JSON-Schema). Modelle, die das nicht
  *    können (HTTP 400), werden gemerkt und ohne Schema erneut gefragt —
  *    der ContentValidator ist ohnehin der eigentliche Torwächter.
@@ -28,8 +32,12 @@ object LlmClient {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS)
+        // Ohne Streaming kommt das erste Byte erst mit der fertigen Antwort.
+        .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
+
+    /** Der echte Client; Tests setzen kurze Zeitlimits. */
+    internal var httpClient: OkHttpClient = client
 
     /** [transient] = vorübergehender Serverzustand (Overload/Rate-Limit) — Wiederholung lohnt. */
     class ApiException(message: String, val transient: Boolean = false) : IOException(message)
@@ -55,6 +63,7 @@ object LlmClient {
     internal fun resetForTest() {
         noStructuredOutputs.clear()
         retryDelayMs = 1L
+        httpClient = client
     }
 
     fun chat(
@@ -64,7 +73,7 @@ object LlmClient {
         maxTokens: Int = 1024,
         schema: JSONObject? = null,
     ): String {
-        val config = ProviderSettings.activeConfig(context)
+        val config = ProviderSettings.activeConfig(context, ModelSet.AKTUELL)
             ?: throw ApiException("Kein aktiver API-Key — in den App-Einstellungen hinterlegen.")
         val schemaKey = "${config.provider}/${config.model}"
         val useSchema = schema != null && schemaKey !in noStructuredOutputs
@@ -105,12 +114,22 @@ object LlmClient {
             } catch (e: java.net.UnknownHostException) {
                 // Offline/DNS: sofort klar melden statt generisch zu scheitern.
                 throw ApiException("Keine Internetverbindung — der KI-Dienst ist nicht erreichbar.")
+            } catch (e: java.net.SocketTimeoutException) {
+                // Bewusst ohne Wiederholung: Der Anbieter rechnet die Anfrage
+                // trotzdem ab, ein zweiter Versuch kostet noch einmal.
+                Log.w(TAG, "Zeitüberschreitung: $e")
+                throw ApiException("Die KI hat nicht rechtzeitig geantwortet (Zeitüberschreitung).")
+            } catch (e: SchemaRejectedException) {
+                throw e
             } catch (e: ApiException) {
                 if (!e.transient) throw e
                 lastError = e
                 Log.w(TAG, "Transienter API-Fehler, Versuch ${attempt + 1}/$MAX_TRANSIENT_ATTEMPTS: ${e.message}")
                 Thread.sleep(delayMs)
                 delayMs *= 2
+            } catch (e: IOException) {
+                Log.w(TAG, "Verbindungsfehler: $e")
+                throw ApiException("Die Verbindung zum KI-Dienst ist abgebrochen.")
             }
         }
         throw lastError!!
@@ -149,7 +168,6 @@ object LlmClient {
         }
         val body = JSONObject().apply {
             put("model", config.model)
-            put("max_tokens", maxTokens)
             put("system", systemPrompt)
             put("messages", messages)
             if (schema != null) {
@@ -158,6 +176,7 @@ object LlmClient {
                     put("schema", schema)
                 }))
             }
+            LlmRequestParams.applyAnthropic(this, config.model, maxTokens)
         }
 
         val request = Request.Builder()
@@ -167,7 +186,7 @@ object LlmClient {
             .post(body.toString().toRequestBody(JSON))
             .build()
 
-        client.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
             val responseText = response.body?.string() ?: ""
             if (!response.isSuccessful) {
                 if (response.code == 400 && schema != null) {
@@ -193,14 +212,18 @@ object LlmClient {
                 // Abgeschnittenes JSON wäre unbrauchbar und der Fehler sonst kryptisch.
                 throw ApiException("Antwort abgeschnitten (Token-Limit erreicht).")
             }
+            // Vor dem Text können Denk-Blöcke stehen; die Antwort ist der letzte
+            // Textblock. Bei schema_enforcement_failed ist er unbrauchbar.
+            val stopReason = json.optString("stop_reason", "?")
             val contentArr = json.getJSONArray("content")
-            for (i in 0 until contentArr.length()) {
-                val block = contentArr.getJSONObject(i)
-                if (block.getString("type") == "text") {
-                    return block.getString("text").trim()
-                }
+            val text = (contentArr.length() - 1 downTo 0)
+                .map { contentArr.getJSONObject(it) }
+                .firstOrNull { it.optString("type") == "text" }
+                ?.optString("text").orEmpty().trim()
+            if (text.isEmpty() || stopReason == "schema_enforcement_failed") {
+                throw ApiException("Leere Antwort vom Modell (stop_reason=$stopReason).")
             }
-            throw ApiException("Leere Antwort vom Modell (stop_reason=${json.optString("stop_reason", "?")}).")
+            return text
         }
     }
 
@@ -224,8 +247,8 @@ object LlmClient {
         }
         val body = JSONObject().apply {
             put("model", config.model)
-            put("max_tokens", maxTokens)
             put("messages", messages)
+            LlmRequestParams.applyOpenAi(this, config.model, maxTokens)
             if (schema != null) {
                 put("response_format", JSONObject().apply {
                     put("type", "json_schema")
@@ -244,7 +267,7 @@ object LlmClient {
             .post(body.toString().toRequestBody(JSON))
             .build()
 
-        client.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
             val responseText = response.body?.string() ?: ""
             if (!response.isSuccessful) {
                 if (response.code == 400 && schema != null) {
@@ -263,8 +286,15 @@ object LlmClient {
                     outputTokens = usage.optLong("completion_tokens", 0L),
                 )
             }
-            return json.getJSONArray("choices").getJSONObject(0)
-                .getJSONObject("message").getString("content").trim()
+            val choice = json.getJSONArray("choices").getJSONObject(0)
+            val finishReason = choice.optString("finish_reason", "?")
+            if (finishReason == "length") {
+                throw ApiException("Antwort abgeschnitten (Token-Limit erreicht).")
+            }
+            val message = choice.getJSONObject("message")
+            val text = if (message.isNull("content")) "" else message.getString("content").trim()
+            if (text.isEmpty()) throw ApiException("Leere Antwort vom Modell (finish_reason=$finishReason).")
+            return text
         }
     }
 
@@ -296,6 +326,7 @@ object LlmClient {
     }
 
     private const val TAG = "LlmAdventure"
+    private const val READ_TIMEOUT_SECONDS = 300L
 
     /** Vorübergehende Serverzustände, bei denen eine Wiederholung lohnt. */
     private val TRANSIENT_CODES = setOf(429, 500, 502, 503, 529)
@@ -305,7 +336,7 @@ object LlmClient {
     fun extractJson(text: String): JSONObject {
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
-        if (start < 0 || end <= start) throw ApiException("Antwort nicht lesbar: $text")
+        if (start < 0 || end <= start) throw ApiException("Antwort nicht lesbar: ${text.take(200)}")
         return JSONObject(text.substring(start, end + 1))
     }
 }
