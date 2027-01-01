@@ -157,6 +157,115 @@ class LlmClientTest {
         assertTrue("zweiter Versuch ohne Schema", !second.has("output_config"))
     }
 
+    private fun anfrage(schema: JSONObject? = null) =
+        LlmClient.chat(context, "sys", listOf(LlmClient.Turn("user", "hi")), 1024, schema)
+
+    @Test
+    fun `Sonnet 5 fragt ohne Denkphase an`() {
+        useAnthropic("claude-sonnet-5")
+        server.enqueue(MockResponse().setBody(anthropicBody("ok")))
+
+        anfrage()
+
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("disabled", body.getJSONObject("thinking").getString("type"))
+        assertEquals(1024, body.getInt("max_tokens"))
+    }
+
+    @Test
+    fun `Sonnet 5_6 denkt sparsam und bekommt eine Token-Reserve`() {
+        useAnthropic("claude-sonnet-5-6")
+        server.enqueue(MockResponse().setBody(anthropicBody("ok")))
+
+        anfrage(JSONObject().put("type", "object"))
+
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val config = body.getJSONObject("output_config")
+        assertEquals("low", config.getString("effort"))
+        assertTrue("Schema bleibt erhalten", config.has("format"))
+        assertTrue(!body.has("thinking"))
+        assertTrue(body.getInt("max_tokens") > 1024)
+    }
+
+    @Test
+    fun `Denk-Bloecke vor dem Text stoeren nicht`() {
+        useAnthropic("claude-sonnet-5-6")
+        server.enqueue(MockResponse().setBody(JSONObject().apply {
+            put("stop_reason", "end_turn")
+            put("content", org.json.JSONArray()
+                .put(JSONObject().put("type", "thinking").put("thinking", "").put("signature", "x"))
+                .put(JSONObject().put("type", "text").put("text", "die Antwort")))
+        }.toString()))
+
+        assertEquals("die Antwort", anfrage())
+    }
+
+    @Test
+    fun `verworfenes Schema-Ergebnis wird einmal wiederholt`() {
+        useAnthropic("claude-sonnet-5-6")
+        server.enqueue(MockResponse().setBody(
+            JSONObject(anthropicBody("{kaputt")).put("stop_reason", "schema_enforcement_failed").toString()
+        ))
+        server.enqueue(MockResponse().setBody(anthropicBody("heil")))
+
+        assertEquals("heil", anfrage(JSONObject().put("type", "object")))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `Zeitueberschreitung meldet sich im Klartext und wird nicht wiederholt`() {
+        useAnthropic()
+        LlmClient.httpClient = okhttp3.OkHttpClient.Builder()
+            .readTimeout(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+
+        val fehler = runCatching { anfrage() }.exceptionOrNull()
+
+        assertTrue("war: $fehler", fehler is LlmClient.ApiException)
+        assertTrue(fehler!!.message!!.contains("Zeitüberschreitung"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `Verbindungsabbruch meldet sich im Klartext`() {
+        useAnthropic()
+        LlmClient.httpClient = okhttp3.OkHttpClient.Builder().retryOnConnectionFailure(false).build()
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST))
+
+        val fehler = runCatching { anfrage() }.exceptionOrNull()
+
+        assertTrue("war: $fehler", fehler is LlmClient.ApiException)
+        assertTrue(fehler!!.message!!.contains("abgebrochen"))
+    }
+
+    @Test
+    fun `gespeichertes GPT-4o-mini wechselt auf den Nachfolger`() {
+        useOpenAi("gpt-4o-mini")
+        server.enqueue(MockResponse().setBody(openAiBody("moin")))
+
+        anfrage()
+
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("gpt-6-luna", body.getString("model"))
+        assertEquals("none", body.getString("reasoning_effort"))
+        assertEquals(1024, body.getInt("max_completion_tokens"))
+        assertTrue(!body.has("max_tokens"))
+    }
+
+    @Test
+    fun `abgeschnittene OpenAI-Antwort wird erkannt`() {
+        useOpenAi("gpt-6.2-sol")
+        val body = JSONObject(openAiBody("halb"))
+        body.getJSONArray("choices").getJSONObject(0).put("finish_reason", "length")
+        server.enqueue(MockResponse().setBody(body.toString()))
+
+        val fehler = runCatching { anfrage() }.exceptionOrNull()
+
+        assertTrue(fehler is LlmClient.ApiException)
+        assertTrue(fehler!!.message!!.contains("abgeschnitten"))
+    }
+
     @Test
     fun `Kosten werden nach einer Anthropic-Antwort verbucht`() {
         useAnthropic()

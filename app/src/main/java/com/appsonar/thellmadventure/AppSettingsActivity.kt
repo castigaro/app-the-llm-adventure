@@ -2,6 +2,7 @@ package com.appsonar.thellmadventure
 
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
+import com.appsonar.common.llm.ModelSet
 import com.appsonar.common.llm.ProviderSettingsController
 import com.appsonar.thellmadventure.databinding.ActivityAppSettingsBinding
 
@@ -20,7 +21,7 @@ class AppSettingsActivity : AppCompatActivity() {
         setSupportActionBar(binding.toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
-        ProviderSettingsController(this, binding.providerSettings)
+        ProviderSettingsController(this, binding.providerSettings, ModelSet.AKTUELL)
     }
 
     override fun onSupportNavigateUp(): Boolean {

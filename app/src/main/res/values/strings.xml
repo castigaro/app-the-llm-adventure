@@ -46,7 +46,7 @@
     <string name="newgame_weaving">Die Geschichte wird gewebt …</string>
     <string name="newgame_weaving_flavor">Aus deinen Antworten entsteht eine Welt mit einem geheimen Ziel …</string>
     <string name="newgame_weave_failed_title">Noch nicht …</string>
-    <string name="newgame_weave_failed">Die Geschichte wollte sich noch nicht weben. Erneut versuchen?</string>
+    <string name="newgame_weave_failed_reason">Die Geschichte wollte sich noch nicht weben: Die Antwort der KI war unbrauchbar (%1$s). Erneut versuchen?</string>
     <string name="newgame_retry">Erneut versuchen</string>
     <string name="newgame_your_stories">Deine gesicherten Geschichten</string>
     <string name="newgame_template_option">📖 %1$s</string>
