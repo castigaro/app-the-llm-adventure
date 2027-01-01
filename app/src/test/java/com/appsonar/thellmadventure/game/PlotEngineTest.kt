@@ -97,9 +97,10 @@ class PlotEngineTest {
         assertEquals(1, save.plot().progress.stageIndex)
         assertTrue(save.world.inventory().any { it.name == "Rostiger Schlüssel" })
 
-        // Stage 2: talking to the fisher reveals the signal (her hint is active since stage 1).
-        GameEngine.apply(save, listOf(Effect.Contact(scene.fisher.id)))
+        // Stage 2: the fisher reveals the signal in dialogue (her wissen: effect).
+        GameEngine.apply(save, listOf(Effect.LearnKnowledge("W1", scene.fisher.name)))
         assertTrue("W1" in save.plot().progress.learned)
+        assertEquals("Alte Fischerin", save.plot().progress.sources["W1"])
         assertEquals(2, save.plot().progress.stageIndex)
         assertTrue("O1" in save.plot().progress.revealed)
 
@@ -231,7 +232,7 @@ class PlotEngineTest {
     }
 
     @Test
-    fun `a hint of a later stage stays silent until that stage is reached`() {
+    fun `a figure may reveal its knowledge only from the hint's stage on`() {
         val scene = scene()
         val save = scene.save
         val base = save.plot()
@@ -239,12 +240,66 @@ class PlotEngineTest {
             Stage(s.id, s.title, s.goal, s.ways, s.rewards, if (i == 1) listOf(Hint("W1", "F1")) else emptyList())
         }
         save.world.plot = Plot(base.elements, base.locks, base.recipes, stages, base.secrets, base.finale, base.start, bindings = base.bindings)
+        save.plot().bindings["F1"] = scene.fisher.id
 
-        GameEngine.apply(save, listOf(Effect.Contact(scene.fisher.id)))
-        assertFalse("W1" in save.plot().progress.learned)
+        val early = PlotEngine.figureKnowledge(save, scene.fisher.id)!!
+        assertTrue(early.revealable.isEmpty())
+        assertTrue(early.holdsMore)
 
-        GameEngine.apply(save, listOf(Effect.TakeItem(scene.lantern.id), Effect.Contact(scene.fisher.id)))
-        assertTrue("W1" in save.plot().progress.learned)
+        GameEngine.apply(save, listOf(Effect.TakeItem(scene.lantern.id)))
+        assertEquals(listOf("W1"), PlotEngine.figureKnowledge(save, scene.fisher.id)!!.revealable.map { it.id })
+
+        GameEngine.apply(save, listOf(Effect.LearnKnowledge("W1", scene.fisher.name)))
+        val after = PlotEngine.figureKnowledge(save, scene.fisher.id)!!
+        assertTrue(after.revealable.isEmpty())
+        assertEquals(listOf("W1"), after.revealed.map { it.id })
+    }
+
+    @Test
+    fun `a figure teaches nothing by mere contact`() {
+        val scene = scene()
+        scene.save.plot().bindings["F1"] = scene.fisher.id
+
+        GameEngine.apply(scene.save, listOf(Effect.Contact(scene.fisher.id)))
+
+        assertTrue(scene.save.plot().progress.learned.isEmpty())
+        assertNull(PlotEngine.figureKnowledge(scene.save, "n999"))
+    }
+
+    @Test
+    fun `a planned use is an open step of this or a later stage, or a lock opener`() {
+        val scene = scene()
+        val save = scene.save
+        val plot = save.plot()
+        val filled = Item(save.world.nextId("i"), "Gefüllte Laterne", holder = Item.HOLDER_INVENTORY).also(save.world::addItem)
+        plot.bindings["G5"] = filled.id
+        plot.bindings["X1"] = scene.fire.id
+
+        assertEquals("use:G5@X1", PlotEngine.plannedUse(save, filled.id, scene.fire.id)?.key)
+        assertNull(PlotEngine.plannedUse(save, filled.id, scene.bottle.id))
+        assertNull(PlotEngine.plannedUse(save, scene.oil.id, scene.fire.id))
+        // The flint opens the sealed bottle (lock L2, bound by name).
+        assertEquals("use:G4@L2", PlotEngine.plannedUse(save, plot.bindings["G4"]!!, scene.bottle.id)?.key)
+
+        GameEngine.apply(save, listOf(Effect.UseItemOn(filled.id, scene.fire.id)))
+        assertNull("done is no longer planned", PlotEngine.plannedUse(save, filled.id, scene.fire.id))
+    }
+
+    @Test
+    fun `an object source reveals its knowledge from its stage on and names itself`() {
+        val scene = scene()
+        val save = scene.save
+        val base = save.plot()
+        val stages = base.stages.mapIndexed { i, s -> Stage(s.id, s.title, s.goal, s.ways, s.rewards, if (i == 0) listOf(Hint("W2", "X1")) else emptyList()) }
+        save.world.plot = Plot(base.elements, base.locks, base.recipes, stages, base.secrets, base.finale, base.start, bindings = base.bindings)
+        save.plot().bindings["X1"] = scene.fire.id
+
+        assertEquals(listOf("W2"), PlotEngine.revealsAt(save, scene.fire.id).map { it.id })
+        GameEngine.apply(save, listOf(Effect.Contact(scene.fire.id)))
+
+        assertTrue("W2" in save.plot().progress.learned)
+        assertEquals("Das Leuchtfeuer", save.plot().progress.sources["W2"])
+        assertTrue(PlotEngine.revealsAt(save, scene.fire.id).isEmpty())
     }
 
     @Test

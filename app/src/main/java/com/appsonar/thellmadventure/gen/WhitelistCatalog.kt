@@ -2,6 +2,7 @@ package com.appsonar.thellmadventure.gen
 
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.Effect
+import com.appsonar.thellmadventure.game.PlotEngine
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Npc
 import com.appsonar.thellmadventure.world.PROP_STATES
@@ -21,10 +22,13 @@ import com.appsonar.thellmadventure.world.Prop
  *   verbrauche:iX          – remove item iX from the inventory
  *   erhalte:iX             – hidden/NPC item iX into the inventory
  *   fakt:<text>            – free fact
+ *   wissen:W1              – a plot figure reveals knowledge it may reveal now
  *   ende                   – secret goal reached (only if actually fulfilled)
  *
  * Locks belong to the plot: only the plot engine opens them, when their
- * opener is applied – so the AI can neither unlock nor lock anything.
+ * opener is applied – so the AI can neither unlock nor lock anything. An
+ * interaction may only change harmless states: moving, consuming or
+ * creating items and every step of the plot belong to the engine.
  */
 object WhitelistCatalog {
 
@@ -39,6 +43,8 @@ object WhitelistCatalog {
         world.placeProps(npc.roomId).forEach { prop ->
             AI_STATES.forEach { key -> ids.add("zustand:${prop.id}.$key=an"); ids.add("zustand:${prop.id}.$key=aus") }
         }
+        // Plot knowledge this figure may reveal now
+        PlotEngine.figureKnowledge(save, npc.id)?.revealable?.forEach { ids.add("wissen:${it.id}") }
         ids.add("fakt")
         return ids
     }
@@ -46,12 +52,8 @@ object WhitelistCatalog {
     /** Allowed effect IDs for an interaction with [prop] at place [placeId]. */
     fun forMutation(save: GameSave, placeId: String, prop: Prop, withItem: Item?): List<String> {
         val ids = mutableListOf<String>()
-        // States of exactly THIS prop
+        // States of exactly THIS prop – nothing else: items and plot steps are the engine's.
         AI_STATES.forEach { key -> ids.add("zustand:${prop.id}.$key=an"); ids.add("zustand:${prop.id}.$key=aus") }
-        // An item lying in this prop can be picked up
-        prop.itemId?.let { ids.add("nimm:$it") }
-        // The used item can be consumed
-        withItem?.let { ids.add("verbrauche:${it.id}") }
         ids.add("fakt")
         return ids
     }
@@ -66,11 +68,13 @@ object WhitelistCatalog {
         reported: List<String>,
         allowed: Set<String>,
         newItemId: String? = null,
+        source: String = "",
     ): List<Effect> {
         val world = save.world
         val effects = mutableListOf<Effect>()
         reported.forEach { raw ->
-            val id = raw.trim()
+            // Plan ids are upper case; the AI sometimes writes them in lower case.
+            val id = raw.trim().let { if (it.startsWith("wissen:", ignoreCase = true)) "wissen:" + it.substringAfter(':').trim().uppercase() else it }
             when {
                 id.startsWith("fakt:") -> effects.add(Effect.AddFact(id.removePrefix("fakt:").trim().take(140)))
                 id == "fakt" -> {} // ignore without content
@@ -94,6 +98,7 @@ object WhitelistCatalog {
                 id.startsWith("zustand:") -> parseState(id)?.let { (propId, key, value) ->
                     effects.add(Effect.SetPropState(propId, key, value))
                 }
+                id.startsWith("wissen:") -> effects.add(Effect.LearnKnowledge(id.removePrefix("wissen:"), source))
             }
         }
         return effects

@@ -5,6 +5,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.appsonar.common.llm.ProviderSettings
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.Effect
+import com.appsonar.thellmadventure.game.GameEngine
+import com.appsonar.thellmadventure.world.Hint
+import com.appsonar.thellmadventure.world.Plot
+import com.appsonar.thellmadventure.world.PlotFixtures
+import com.appsonar.thellmadventure.world.Stage
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Npc
 import com.appsonar.thellmadventure.world.Room
@@ -15,6 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -96,6 +102,127 @@ class DialogApiTest {
         assertEquals("Der Ring liegt beim Wärterhaus.", turn.say)
         assertEquals(listOf("Zum Wärterhaus gehen", "Den Wächter nach dem Ring fragen"), turn.options)
         assertTrue(server.takeRequest().body.readUtf8().contains("nie mit ihrer ID"))
+    }
+
+    // ---- Plot knowledge, cache, history, mute figures ---------------------------
+
+    private fun say(text: String, vararg effects: String) = anthropic(JSONObject().apply {
+        put("sag", text)
+        put("optionen", JSONArray().put("Weiter."))
+        put("effekte", JSONArray(effects.toList()))
+    }.toString())
+
+    private fun system(): String = JSONObject(server.takeRequest().body.readUtf8()).getString("system")
+
+    /** Jorin is the plot's fisher F1; [hintStage] is the stage index whose hints hold her signal. */
+    private fun plotFigure(hintStage: Int = 0): Pair<GameSave, Npc> {
+        val (save, npc) = saveWithNpc("Fischerin")
+        val base = PlotFixtures.plot()
+        val stages = base.stages.mapIndexed { i, s ->
+            Stage(s.id, s.title, s.goal, s.ways, s.rewards, if (i == hintStage) listOf(Hint("W1", "F1")) else emptyList())
+        }
+        save.world.plot = Plot(base.elements, base.locks, base.recipes, stages, base.secrets, base.finale, base.start)
+            .also { it.bindings["F1"] = npc.id }
+        return save to npc
+    }
+
+    @Test
+    fun `a plot figure reveals its knowledge through wissen`() {
+        val (save, npc) = plotFigure()
+        server.enqueue(say("Drei kurz, einmal lang – so rief der Turm.", "wissen:w1"))
+
+        val turn = DialogApi.turn(context, save, npc, chosenOption = "Kennst du das Signal?")
+
+        val prompt = system()
+        assertTrue(prompt, "Verraten darfst du jetzt: W1 „Signalfolge“" in prompt && "wissen:W1" in prompt)
+        val learn = turn.effects.filterIsInstance<Effect.LearnKnowledge>().single()
+        assertEquals("W1", learn.knowledgeId)
+        GameEngine.apply(save, turn.effects)
+        assertTrue("W1" in save.world.plot!!.progress.learned)
+        assertEquals("Jorin", save.world.plot!!.progress.sources["W1"])
+    }
+
+    @Test
+    fun `knowledge of a later stage stays unsaid`() {
+        val (save, npc) = plotFigure(hintStage = 1)
+        server.enqueue(say("Das erzähle ich dir ein andermal.", "wissen:W1"))
+
+        val turn = DialogApi.turn(context, save, npc, chosenOption = "Kennst du das Signal?")
+
+        val prompt = system()
+        assertTrue(prompt, "Du weißt noch mehr, doch dafür ist es zu früh" in prompt)
+        assertFalse(prompt, "wissen:W1" in prompt)
+        assertTrue(turn.effects.none { it is Effect.LearnKnowledge })
+    }
+
+    @Test
+    fun `a figure outside the plot cannot reveal plot knowledge`() {
+        val (save, npc) = saveWithNpc("Wächter")
+        save.world.plot = PlotFixtures.plot()
+        server.enqueue(say("Das Signal? Drei kurz, einmal lang.", "wissen:W1"))
+
+        val turn = DialogApi.turn(context, save, npc, chosenOption = "Kennst du das Signal?")
+
+        assertFalse(system().contains("DEIN WISSEN"))
+        assertTrue(turn.effects.none { it is Effect.LearnKnowledge })
+    }
+
+    @Test
+    fun `a silent knowledge holder lets its knowledge through after three questions`() {
+        val (save, npc) = plotFigure()
+        repeat(3) { server.enqueue(say("Hm.")) }
+
+        val turns = listOf("Wer bist du?", "Was ist mit dem Turm?", "Und das Signal?").map {
+            DialogApi.turn(context, save, npc, chosenOption = it)
+        }
+
+        assertTrue(turns.take(2).all { t -> t.effects.none { it is Effect.LearnKnowledge } })
+        assertEquals("W1", turns.last().effects.filterIsInstance<Effect.LearnKnowledge>().single().knowledgeId)
+    }
+
+    @Test
+    fun `the same choice in the same stage gets the cached answer`() {
+        val (save, npc) = saveWithNpc("Wächter")
+        save.world.addItem(com.appsonar.thellmadventure.world.Item("i1", "Ring", holder = com.appsonar.thellmadventure.world.Item.holderNpc("n1")))
+        server.enqueue(say("Nimm ihn.", "gib:i1"))
+
+        val first = DialogApi.turn(context, save, npc, chosenOption = "Den Ring, bitte.")
+        GameEngine.apply(save, first.effects)
+        val again = DialogApi.turn(context, save, npc, chosenOption = "den Ring – bitte!")
+
+        assertEquals(1, server.requestCount)
+        assertEquals("Nimm ihn.", again.say)
+        assertEquals(first.options, again.options)
+        assertTrue("world effects are not repeated", again.effects.isEmpty())
+    }
+
+    @Test
+    fun `only the last twelve history entries are sent`() {
+        val (save, npc) = saveWithNpc("Wächter")
+        val history = save.historyFor(npc.id)
+        repeat(10) { i ->
+            history.add(com.appsonar.thellmadventure.data.DialogMessage(com.appsonar.thellmadventure.data.DialogMessage.ROLE_NPC, "Antwort $i"))
+            history.add(com.appsonar.thellmadventure.data.DialogMessage(com.appsonar.thellmadventure.data.DialogMessage.ROLE_PLAYER, "Frage $i"))
+        }
+        server.enqueue(say("Schon wieder du."))
+
+        DialogApi.turn(context, save, npc, chosenOption = "Noch eine Frage.")
+
+        val messages = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages")
+        assertTrue(messages.length() <= DialogApi.HISTORY_SENT + 2)
+        assertEquals("assistant", messages.getJSONObject(1).getString("role"))
+        assertEquals("Noch eine Frage.", messages.getJSONObject(messages.length() - 1).getString("content"))
+        assertEquals("the stored history stays complete", 20, history.size)
+    }
+
+    @Test
+    fun `a mute figure answers with gestures`() {
+        val (save, npc) = saveWithNpc("Stummer Fährmann")
+        server.enqueue(say("Er nickt und deutet zum Steg."))
+
+        DialogApi.turn(context, save, npc, chosenOption = null)
+
+        assertTrue(system().contains("Diese Figur spricht nicht"))
     }
 
     private fun gift(name: String) = JSONObject().apply {

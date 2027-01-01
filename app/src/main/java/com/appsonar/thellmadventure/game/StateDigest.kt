@@ -142,7 +142,12 @@ object StateDigest {
             lines.add("HINWEISE: " + view.openHints.joinToString("; ") { "${name(plot, it.sourceId)} kennt ${name(plot, it.knowledgeId)}" })
         }
         if (view.learned.isNotEmpty()) {
-            lines.add("ERFAHREN: " + view.learned.joinToString("; ") { "„${it.name}“ (${it.description.take(120)})" })
+            lines.add(
+                "ERFAHREN: " + view.learned.joinToString("; ") { element ->
+                    "„${element.name}“ (${element.description.take(120)})" +
+                        (plot.progress.sources[element.id]?.let { " – von $it" } ?: "")
+                }
+            )
         }
         return lines.joinToString("\n")
     }

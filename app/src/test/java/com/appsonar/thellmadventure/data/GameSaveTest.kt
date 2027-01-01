@@ -71,8 +71,10 @@ class GameSaveTest {
         save.world.plot = PlotFixtures.plot().also {
             it.progress.stageIndex = 1
             it.progress.learned.add("W1")
+            it.progress.sources["W1"] = "Alte Fischerin"
             it.bindings["G1"] = "i1"
         }
+        save.dialogCache["n1|1|hallo"] = CachedTurn("Sei gegrüßt.", listOf("Hallo.", "Tschüss."), listOf("W1"))
 
         val loaded = GameSave.fromJson(save.toJson())
         val plot = loaded.world.plot!!
@@ -81,6 +83,10 @@ class GameSaveTest {
         assertEquals(1, plot.progress.stageIndex)
         assertTrue("W1" in plot.progress.learned)
         assertEquals("i1", plot.bindings["G1"])
+        assertEquals("Alte Fischerin", plot.progress.sources["W1"])
+        val cached = loaded.dialogCache["n1|1|hallo"]!!
+        assertEquals("Sei gegrüßt." to listOf("Hallo.", "Tschüss."), cached.say to cached.options)
+        assertEquals(listOf("W1"), cached.knowledge)
         // A clone carries the plot too.
         assertEquals(1, save.cloneAs("Kopie").world.plot?.progress?.stageIndex)
     }

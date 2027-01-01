@@ -282,7 +282,10 @@ object StorySynthApi {
                     ).also(world::addItem)
                     plot.bindings[element.id] = carried.id
                 }
-                ElementKind.KNOWLEDGE -> plot.progress.learned.add(element.id)
+                ElementKind.KNOWLEDGE -> {
+                    plot.progress.learned.add(element.id)
+                    plot.progress.sources[element.id] = PlotEngine.START_SOURCE
+                }
                 else -> Unit
             }
         }
