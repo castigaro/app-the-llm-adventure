@@ -208,6 +208,7 @@ object PlotEngine {
     private fun keepOpen(save: GameSave, plot: Plot, lock: Lock, behind: com.appsonar.thellmadventure.world.Room) {
         plot.progress.opened.add(lock.id)
         lock.opener.forEach { plot.progress.fulfilled.add(it.key) }
+        plot.allBlocks().filterIsInstance<Block.Use>().filter { it.targetId == lock.id }.forEach { plot.progress.fulfilled.add(it.key) }
         lock.content.forEach { id ->
             when (plot.element(id)?.kind) {
                 ElementKind.KNOWLEDGE -> {
