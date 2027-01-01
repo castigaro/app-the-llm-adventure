@@ -176,14 +176,15 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     private fun playRoomMusic() {
         if (save.roomId == GameSave.ORT_DRAUSSEN) {
             val parcel = save.world.outdoor?.parcelForTile(save.ptx, save.pty) ?: return
-            music.switchTo(parcel.id, parcel.melodyId?.let { save.world.melodies[it] })
             umgebungAnpassen(save.ptx, save.pty)
+            music.switchTo(parcel.id, parcel.melodyId?.let { save.world.melodies[it] })
             return
         }
         val room = save.world.room(save.roomId) ?: return
         val spec = room.melodyId?.let { save.world.melodies[it] }
-        music.switchTo(room.id, spec)
+        // Die Geräusche sind schneller gerechnet als die Musik — sie füllen die Pause.
         umgebungAnpassen(save.ptx, save.pty)
+        music.switchTo(room.id, spec)
     }
 
     /** Feuer, Wasser, Vögel …: je nach Ort und Abstand lauter oder leiser. */

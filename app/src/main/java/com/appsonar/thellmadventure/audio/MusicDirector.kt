@@ -24,9 +24,13 @@ class MusicDirector(private val context: Context) {
     @Volatile private var gewuenschteMusik: String? = null
     @Volatile private var gewuenschteUmgebung: Map<Dauerklang, Float> = emptyMap()
 
-    /** Stets nur ein Stück auf einmal rechnen, im Hintergrund. */
+    /**
+     * Stets nur ein Stück auf einmal rechnen, mit Vorrang für das Bild. Nicht
+     * THREAD_PRIORITY_BACKGROUND: Dort teilt Android so wenig Rechenzeit zu,
+     * dass die Musik viele Sekunden auf sich warten ließe.
+     */
     private val rechner = Executors.newSingleThreadExecutor { r ->
-        Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "Klangrechner").apply { isDaemon = true }
+        Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 4 * Process.THREAD_PRIORITY_LESS_FAVORABLE); r.run() }, "Klangrechner").apply { isDaemon = true }
     }
 
     /** Gerechnete Schleifen, die ältesten fallen bei [CACHE_SAMPLES] heraus. Nur auf [rechner] benutzt. */
