@@ -52,13 +52,16 @@ class WhitelistCatalogTest {
     }
 
     @Test
-    fun `oeffne resolves to the matching locked door`() {
+    fun `the AI can neither unlock a door nor lock or unlock a prop`() {
         val save = save()
         val room = save.world.room("r1")!!
-        val allowed = WhitelistCatalog.forMutation(save, room.id, room.props.first(), null).toSet()
-        val effects = WhitelistCatalog.resolve(save, listOf("oeffne:r1.O.3"), allowed)
-        assertEquals(1, effects.size)
-        assertTrue(effects.first() is Effect.UnlockDoor)
+        val npc = Npc("n1", "Jorin", "r1", 4, 3)
+        save.world.addNpc(npc)
+        val allowed = WhitelistCatalog.forMutation(save, room.id, room.props.first(), null) + WhitelistCatalog.forDialog(save, npc)
+
+        assertTrue(allowed.none { it.startsWith("oeffne:") || "verschlossen" in it })
+        val effects = WhitelistCatalog.resolve(save, listOf("oeffne:r1.O.3", "zustand:p1.verschlossen=aus"), allowed.toSet())
+        assertTrue(effects.isEmpty())
     }
 
     @Test

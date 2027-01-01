@@ -237,10 +237,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         rememberPlayerTile()
         val target = door.targetRoomId
         when {
-            door.locked -> {
-                Sfx.play(this, Sfx.LOCKED)
-                comment(door.lockHint ?: getString(R.string.door_locked))
-            }
+            door.locked -> tryLock(save.world.doorKey(save.roomId, door), door.lockHint ?: getString(R.string.door_locked))
             target == null -> generateRoom(door)
             target.startsWith(RoomGenApi.WORLD_PREFIX) -> {
                 // Door to the outside: step onto the map in front of the building door.
@@ -266,10 +263,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         rememberPlayerTile()
         val target = building.targetRoomId
         when {
-            building.locked -> {
-                Sfx.play(this, Sfx.LOCKED)
-                comment(building.lockHint ?: getString(R.string.building_locked))
-            }
+            building.locked -> tryLock(building.id, building.lockHint ?: getString(R.string.building_locked))
             target == null -> generateInterior(building)
             else -> {
                 val targetRoom = save.world.room(target) ?: return
@@ -404,12 +398,17 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         rememberPlayerTile()
         val active = activeItemId?.let { save.world.items[it] }
 
-        // 1) "Use [item] with [prop]" → AI referee
+        // 1) A locked plot container is the engine's business, with or without an item.
+        if (prop.states["verschlossen"] == true && PlotEngine.lockAt(save, prop.id) != null) {
+            tryLock(prop.id, getString(R.string.prop_locked, prop.name))
+            return
+        }
+        // 2) "Use [item] with [prop]" → AI referee
         if (active != null && active.holder == Item.HOLDER_INVENTORY) {
             runMutation(prop, active)
             return
         }
-        // 2) Item lying in the open → pick it up (disappears from the room)
+        // 3) Item lying in the open → pick it up (disappears from the room)
         val itemId = prop.itemId
         if (itemId != null && prop.states["verschlossen"] != true) {
             val item = save.world.items[itemId]
@@ -421,7 +420,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             checkGoal()
             return
         }
-        // 3) Otherwise: use the prop without an item → AI referee
+        // 4) Otherwise: use the prop without an item → AI referee
         runMutation(prop, null)
     }
 
@@ -447,6 +446,30 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
                 checkGoal()
             }.onFailure {
                 comment(getString(R.string.use_nothing_happens))
+            }
+        }
+    }
+
+    /**
+     * A locked door, building or container: with an active item the plot
+     * engine tries it as the opener; otherwise only the [hint] is shown.
+     */
+    private fun tryLock(worldId: String, hint: String) {
+        when (val tap = PlotEngine.tapLock(save, activeItemId, worldId)) {
+            PlotEngine.LockTap.Opened -> {
+                Sfx.play(this, Sfx.DOOR)
+                activeItemId = null
+                refreshInventory()
+                autosave()
+                checkGoal()
+            }
+            is PlotEngine.LockTap.StaysShut -> {
+                Sfx.play(this, Sfx.LOCKED)
+                comment(getString(R.string.lock_stays_shut, tap.itemName))
+            }
+            PlotEngine.LockTap.ShowHint -> {
+                Sfx.play(this, Sfx.LOCKED)
+                comment(hint)
             }
         }
     }
@@ -754,6 +777,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
                 is PlotNotice.ItemGranted ->
                     getString(R.string.plot_item_granted, save.world.items[notice.itemId]?.name ?: notice.itemId)
                 is PlotNotice.KnowledgeLearned -> getString(R.string.plot_knowledge_learned, notice.name)
+                is PlotNotice.LockOpened -> getString(R.string.plot_lock_opened, notice.name)
             }
         }
         if (lines.isEmpty()) return

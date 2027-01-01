@@ -318,6 +318,33 @@ class StorySynthApiTest {
     }
 
     @Test
+    fun `the start area's plot figure is bound and a namesake of a gated item removed`() {
+        server.enqueue(anthropic(story {
+            val area = getJSONObject("startgebiet")
+            area.put("figuren", JSONArray().put(JSONObject().apply {
+                put("name", "Alte Fischerin"); put("rolle", "Fischerin"); put("tx", 2); put("ty", 8)
+                put("charakterkarte", "Sie kennt das alte Signal des Turms gut.")
+            }))
+            area.getJSONArray("requisiten").put(JSONObject().apply {
+                put("typ", "kiste"); put("tx", 8); put("ty", 8); put("name", "Kiste"); put("farbe", 1); put("blockiert", true)
+                put("enthaeltItem", JSONObject().put("name", "Gefüllte Laterne des Wärters").put("beschreibung", "Voll."))
+            })
+        }))
+
+        val save = synthesize()
+        val plot = save.world.plot!!
+
+        assertEquals(save.world.npcs.values.single { it.name == "Alte Fischerin" }.id, plot.bindings["F1"])
+        // The filled lantern is a recipe result: nothing loose may pass for it.
+        assertTrue(save.world.items.values.none { "Gefüllte Laterne" in it.name })
+        val start = save.world.outdoor!!.parcels.values.first()
+        start.props.mapNotNull { it.itemId }.forEach {
+            com.appsonar.thellmadventure.game.GameEngine.apply(save, listOf(com.appsonar.thellmadventure.game.Effect.TakeItem(it)))
+        }
+        assertTrue(plot.bindings["G5"] == null)
+    }
+
+    @Test
     fun `a missing plan is asked for once`() {
         server.enqueue(anthropic(story { remove("plan") }))
         server.enqueue(anthropic(validStory()))

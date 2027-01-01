@@ -6,7 +6,6 @@ import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Npc
 import com.appsonar.thellmadventure.world.PROP_STATES
 import com.appsonar.thellmadventure.world.Prop
-import com.appsonar.thellmadventure.world.Wall
 
 /**
  * Builds the list of allowed effect IDs from the world state for the current
@@ -17,13 +16,15 @@ import com.appsonar.thellmadventure.world.Wall
  *
  * Effect IDs (text form for the prompt and the response):
  *   gib:iX                 – figure hands over item iX
- *   zustand:pX.key=an/aus  – prop pX gets state key
- *   oeffne:rX.WALL.pos     – unlock a locked door
+ *   zustand:pX.key=an/aus  – prop pX gets state key (never "verschlossen")
  *   nimm:iX                – item iX from a prop into the inventory
  *   verbrauche:iX          – remove item iX from the inventory
  *   erhalte:iX             – hidden/NPC item iX into the inventory
  *   fakt:<text>            – free fact
  *   ende                   – secret goal reached (only if actually fulfilled)
+ *
+ * Locks belong to the plot: only the plot engine opens them, when their
+ * opener is applied – so the AI can neither unlock nor lock anything.
  */
 object WhitelistCatalog {
 
@@ -34,14 +35,9 @@ object WhitelistCatalog {
         // Items this figure owns
         world.items.values.filter { it.holder == Item.holderNpc(npc.id) }
             .forEach { ids.add("gib:${it.id}") }
-        // Unlock doors in the figure's room (the figure "knows the code").
-        // Outdoors (npc.roomId = parcel id) there are no doors.
-        world.room(npc.roomId)?.doors?.filter { it.locked }?.forEach { door ->
-            ids.add("oeffne:${npc.roomId}.${door.wall.name}.${door.pos}")
-        }
         // Prop states at the figure's place (room or parcel)
         world.placeProps(npc.roomId).forEach { prop ->
-            PROP_STATES.forEach { key -> ids.add("zustand:${prop.id}.$key=an"); ids.add("zustand:${prop.id}.$key=aus") }
+            AI_STATES.forEach { key -> ids.add("zustand:${prop.id}.$key=an"); ids.add("zustand:${prop.id}.$key=aus") }
         }
         ids.add("fakt")
         return ids
@@ -51,15 +47,11 @@ object WhitelistCatalog {
     fun forMutation(save: GameSave, placeId: String, prop: Prop, withItem: Item?): List<String> {
         val ids = mutableListOf<String>()
         // States of exactly THIS prop
-        PROP_STATES.forEach { key -> ids.add("zustand:${prop.id}.$key=an"); ids.add("zustand:${prop.id}.$key=aus") }
+        AI_STATES.forEach { key -> ids.add("zustand:${prop.id}.$key=an"); ids.add("zustand:${prop.id}.$key=aus") }
         // An item lying in this prop can be picked up
         prop.itemId?.let { ids.add("nimm:$it") }
         // The used item can be consumed
         withItem?.let { ids.add("verbrauche:${it.id}") }
-        // Unlock doors of this room (there are none outdoors)
-        save.world.room(placeId)?.doors?.filter { it.locked }?.forEach { door ->
-            ids.add("oeffne:$placeId.${door.wall.name}.${door.pos}")
-        }
         ids.add("fakt")
         return ids
     }
@@ -102,9 +94,6 @@ object WhitelistCatalog {
                 id.startsWith("zustand:") -> parseState(id)?.let { (propId, key, value) ->
                     effects.add(Effect.SetPropState(propId, key, value))
                 }
-                id.startsWith("oeffne:") -> parseDoor(id)?.let { (roomId, wall, pos) ->
-                    effects.add(Effect.UnlockDoor(roomId, wall, pos))
-                }
             }
         }
         return effects
@@ -121,16 +110,10 @@ object WhitelistCatalog {
         if (dot < 0) return null
         val propId = left.substring(0, dot)
         val key = left.substring(dot + 1)
-        if (key !in PROP_STATES) return null
+        if (key !in AI_STATES) return null
         return Triple(propId, key, value)
     }
 
-    private fun parseDoor(id: String): Triple<String, Wall, Int>? {
-        // oeffne:rX.WALL.pos
-        val parts = id.removePrefix("oeffne:").split('.')
-        if (parts.size != 3) return null
-        val wall = runCatching { Wall.valueOf(parts[1].uppercase()) }.getOrNull() ?: return null
-        val pos = parts[2].toIntOrNull() ?: return null
-        return Triple(parts[0], wall, pos)
-    }
+    /** Prop states the AI may set; "verschlossen" belongs to the plot. */
+    private val AI_STATES = PROP_STATES - "verschlossen"
 }

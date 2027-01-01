@@ -1,6 +1,7 @@
 package com.appsonar.thellmadventure.data
 
 import android.content.Context
+import com.appsonar.thellmadventure.game.PlotEngine
 import com.appsonar.thellmadventure.world.Room
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,7 +14,9 @@ import java.util.UUID
  * facts (the world's memory) and the layout so far, but discards dialogue
  * histories and play time – when starting from a template the game skips
  * the intake questions and story synthesis; undiscovered doors still
- * generate freshly, so that replays differ.
+ * generate freshly, so that replays differ. The plot comes along with its
+ * progress reset; elements bound in the discovered places stay bound,
+ * unbound ones are placed anew.
  *
  * Templates are small and list-shaped – ONE file is enough here.
  */
@@ -83,6 +86,14 @@ object StoryTemplates {
     fun getAll(context: Context): List<Template> =
         load(context).sortedByDescending { it.savedAt }
 
+    /**
+     * A template can start a game only in the current save format: older
+     * ones lack the outdoor map or the plot, or hold locks nothing opens.
+     */
+    fun isPlayable(template: Template): Boolean =
+        template.snapshot.optJSONObject("world")?.optJSONObject("outdoor") != null &&
+            template.snapshot.optInt("version", 1) >= GameSave.VERSION
+
     fun delete(context: Context, template: Template) {
         load(context).removeAll { it.id == template.id }
         persist(context)
@@ -121,6 +132,7 @@ object StoryTemplates {
      */
     private fun cleanSnapshot(save: GameSave): JSONObject {
         val copy = GameSave.fromJson(save.toJson())
+        PlotEngine.resetForReplay(copy)
         copy.dialogHistories.clear()
         copy.playtimeMs = 0L
         copy.finished = false

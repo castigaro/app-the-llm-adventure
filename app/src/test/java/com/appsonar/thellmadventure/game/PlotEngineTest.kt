@@ -3,6 +3,8 @@ package com.appsonar.thellmadventure.game
 import com.appsonar.thellmadventure.api.StorySynthApi
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.world.Block
+import com.appsonar.thellmadventure.world.Building
+import com.appsonar.thellmadventure.world.Door
 import com.appsonar.thellmadventure.world.ElementKind
 import com.appsonar.thellmadventure.world.GoalType
 import com.appsonar.thellmadventure.world.Hint
@@ -11,6 +13,8 @@ import com.appsonar.thellmadventure.world.ItemRole
 import com.appsonar.thellmadventure.world.Lock
 import com.appsonar.thellmadventure.world.LockKind
 import com.appsonar.thellmadventure.world.Npc
+import com.appsonar.thellmadventure.world.OutdoorMap
+import com.appsonar.thellmadventure.world.Parcel
 import com.appsonar.thellmadventure.world.Plot
 import com.appsonar.thellmadventure.world.PlotElement
 import com.appsonar.thellmadventure.world.PlotFixtures
@@ -21,6 +25,8 @@ import com.appsonar.thellmadventure.world.Room
 import com.appsonar.thellmadventure.world.SecretGoal
 import com.appsonar.thellmadventure.world.Stage
 import com.appsonar.thellmadventure.world.Story
+import com.appsonar.thellmadventure.world.Wall
+import com.appsonar.thellmadventure.world.Way
 import com.appsonar.thellmadventure.world.WorldState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -263,6 +269,123 @@ class PlotEngineTest {
         assertEquals("Licht im Turm", view.stage?.title)
         assertEquals(listOf(false, false), view.ways.single().blocks.map { it.second })
         assertEquals(listOf("Angespült", "Das Signal"), view.completed.map { it.title })
+    }
+
+    // ---- Plot locks in the world ---------------------------------------------------
+
+    private fun keyFor(scene: Scene): Item {
+        val world = scene.save.world
+        return Item(world.nextId("i"), "Rostiger Schlüssel", holder = Item.HOLDER_INVENTORY).also {
+            world.addItem(it)
+            scene.save.plot().bindings["G6"] = it.id
+        }
+    }
+
+    @Test
+    fun `a container lock opens only with its opener and holds its content`() {
+        val scene = scene()
+        val save = scene.save
+        val room = save.world.rooms.values.first()
+        val chest = Prop(save.world.nextId("p"), PropType.TRUHE, 7, 4, "Alte Truhe", states = mutableMapOf("verschlossen" to true))
+        room.props.add(chest)
+        save.plot().bindings["L1"] = chest.id
+        val key = keyFor(scene)
+        val stone = Item(save.world.nextId("i"), "Kiesel", holder = Item.HOLDER_INVENTORY).also(save.world::addItem)
+
+        assertEquals(PlotEngine.LockUse.STAYS_SHUT, PlotEngine.useOnLock(save, stone.id, chest.id))
+        assertEquals(true, chest.states["verschlossen"])
+
+        assertEquals(PlotEngine.LockUse.OPENED, PlotEngine.useOnLock(save, key.id, chest.id))
+        assertNull(chest.states["verschlossen"])
+        // The goal lies in the chest now – the player still has to take it.
+        assertEquals(scene.goal.id, chest.itemId)
+        assertEquals(Item.holderProp(chest.id), scene.goal.holder)
+        assertFalse(GoalChecker.isReached(save))
+        assertTrue(PlotEngine.drainNotices(save).any { it is PlotNotice.LockOpened && it.name == "Tür des Leuchtturms" })
+    }
+
+    @Test
+    fun `a building lock opens and its content waits for the interior`() {
+        val scene = scene()
+        val save = scene.save
+        val world = save.world
+        world.outdoor = OutdoorMap()
+        val parcel = Parcel(world.nextId("g"), 0, 0, "Strand").also { world.outdoor!!.addParcel(it) }
+        val tower = Building(world.nextId("b"), "Leuchtturm", 4, 4, 2, 3, locked = true, lockHint = "Rostig.")
+        world.outdoor!!.buildings[tower.id] = tower
+        parcel.buildingIds.add(tower.id)
+        save.plot().bindings["L1"] = tower.id
+
+        assertEquals(PlotEngine.LockUse.OPENED, PlotEngine.useOnLock(save, keyFor(scene).id, tower.id))
+
+        assertFalse(tower.locked)
+        assertEquals(Item.HOLDER_HIDDEN, scene.goal.holder)
+        val inside = PlotPlacer.nextBindings(save, PlotPlacer.PlaceKind.ROOM, behind = tower.id)
+        assertEquals("G1", inside.first().planId)
+        assertTrue(inside.first().forced)
+    }
+
+    @Test
+    fun `a door lock opens and fills an existing room behind it`() {
+        val scene = scene()
+        val save = scene.save
+        val world = save.world
+        val hut = world.rooms.values.first()
+        val cellar = Room(world.nextId("r"), "Keller", 6, 4).also(world::addRoom)
+        val door = Door(Wall.O, 2, targetRoomId = cellar.id, locked = true, label = "Kellertür").also(hut.doors::add)
+        save.plot().bindings["L1"] = world.doorKey(hut.id, door)
+
+        assertEquals(PlotEngine.LockUse.OPENED, PlotEngine.useOnLock(save, keyFor(scene).id, world.doorKey(hut.id, door)))
+
+        assertFalse(door.locked)
+        assertTrue(cellar.props.any { it.itemId == scene.goal.id })
+    }
+
+    @Test
+    fun `tapping a lock tries the active item or shows the hint`() {
+        val scene = scene()
+        val save = scene.save
+        val room = save.world.rooms.values.first()
+        val chest = Prop(save.world.nextId("p"), PropType.TRUHE, 7, 4, "Alte Truhe", states = mutableMapOf("verschlossen" to true))
+        room.props.add(chest)
+        save.plot().bindings["L1"] = chest.id
+        val key = keyFor(scene)
+
+        assertEquals(PlotEngine.LockTap.ShowHint, PlotEngine.tapLock(save, null, chest.id))
+        // An item that is not carried is no active item.
+        assertEquals(PlotEngine.LockTap.ShowHint, PlotEngine.tapLock(save, scene.lantern.id, chest.id))
+        GameEngine.apply(save, listOf(Effect.TakeItem(scene.oil.id)))
+        val shut = PlotEngine.tapLock(save, scene.oil.id, chest.id) as PlotEngine.LockTap.StaysShut
+        assertEquals("Lampenöl", shut.itemName)
+        assertEquals(PlotEngine.LockTap.Opened, PlotEngine.tapLock(save, key.id, chest.id))
+    }
+
+    @Test
+    fun `a thing without a plot lock is no lock`() {
+        val scene = scene()
+        assertEquals(PlotEngine.LockUse.NOT_A_LOCK, PlotEngine.useOnLock(scene.save, scene.lantern.id, "p999"))
+    }
+
+    @Test
+    fun `an exact name wins over a contained one, whatever the block order`() {
+        val scene = scene()
+        val save = scene.save
+        val base = save.plot()
+        // Stage 1 asks for a plain "Schlüssel" first; the filler is the rusty key of stage 2.
+        val stages = base.stages.mapIndexed { i, s ->
+            if (i == 0) Stage(s.id, s.title, s.goal, listOf(Way(listOf(Block.Own("G7")))), s.rewards, s.hints) else s
+        }
+        save.world.plot = Plot(
+            base.elements + PlotElement("G7", ElementKind.ITEM, "Schlüssel", "Irgendeiner.", ItemRole.KEY),
+            base.locks, base.recipes, stages, base.secrets, base.finale, base.start, bindings = base.bindings,
+        )
+        val rusty = Item(save.world.nextId("i"), "Rostiger Schlüssel", holder = Item.HOLDER_INVENTORY).also(save.world::addItem)
+
+        PlotEngine.observe(save)
+
+        assertEquals(rusty.id, save.plot().bindings["G6"])
+        assertNull(save.plot().bindings["G7"])
+        assertEquals(0, save.plot().progress.stageIndex)
     }
 
     @Test

@@ -105,6 +105,9 @@
     <string name="plot_stage_done">Ein Stück des roten Fadens ist gesponnen: %1$s</string>
     <string name="plot_item_granted">Du erhältst: %1$s</string>
     <string name="plot_knowledge_learned">Du weißt jetzt: %1$s</string>
+    <string name="plot_lock_opened">%1$s öffnet sich.</string>
+    <string name="lock_stays_shut">%1$s bewirkt hier nichts – es bleibt verschlossen.</string>
+    <string name="prop_locked">%1$s ist verschlossen.</string>
     <string name="item_selected">%1$s ausgewählt — tippe ein Ziel an.</string>
     <string name="item_deselected">Auswahl aufgehoben.</string>
     <string name="state_locked">verschlossen</string>

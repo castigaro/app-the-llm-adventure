@@ -134,11 +134,9 @@ class NewGameActivity : AppCompatActivity() {
                 showNextQuestion()
             }
         }
-        // Offer the player's own, previously saved stories as starting templates.
-        // Templates without an outdoor map (old format) can no longer be started.
-        val templates = StoryTemplates.getAll(this).filter { template ->
-            template.snapshot.optJSONObject("world")?.optJSONObject("outdoor") != null
-        }
+        // Offer the player's own, previously saved stories as starting templates;
+        // templates of an older format can no longer be started.
+        val templates = StoryTemplates.getAll(this).filter(StoryTemplates::isPlayable)
         if (templates.isNotEmpty()) {
             addSectionLabel(getString(R.string.newgame_your_stories))
             templates.forEach { template ->

@@ -3,6 +3,7 @@ package com.appsonar.thellmadventure.api
 import android.content.Context
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.PlotEngine
+import com.appsonar.thellmadventure.game.PlotPlacer
 import com.appsonar.thellmadventure.gen.ContentValidator
 import com.appsonar.thellmadventure.gen.PlayerText
 import com.appsonar.thellmadventure.world.Item
@@ -76,6 +77,9 @@ object CraftApi {
 
         val created = json.optJSONObject("item")?.let { ContentValidator.buildItem(it, world) }
             ?: return Result(false, "Das passt nicht zusammen.", null)
+        // The goal and the other plot items come from the plot, never from the workbench.
+        // Not cached: a misnamed planned result must not block its recipe for good.
+        if (PlotPlacer.reservedForCrafting(save, created.name)) return Result(false, NO_MATCH, null)
         world.addItem(created)
         world.recipes.add(Recipe(world.nextId("c"), inputs.map { it.id }.sorted(), created.id, text))
 
@@ -109,4 +113,6 @@ object CraftApi {
         save.world.addFact("${result.id} gecraftet aus ${inputs.joinToString("+") { it.id }}")
         PlotEngine.observe(save, PlotEngine.Observation.Crafted(result.id))
     }
+
+    private const val NO_MATCH = "Das passt nicht zusammen."
 }

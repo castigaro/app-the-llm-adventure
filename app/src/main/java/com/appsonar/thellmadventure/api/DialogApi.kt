@@ -4,6 +4,7 @@ import android.content.Context
 import com.appsonar.thellmadventure.data.DialogMessage
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.Effect
+import com.appsonar.thellmadventure.game.PlotPlacer
 import com.appsonar.thellmadventure.game.StateDigest
 import com.appsonar.thellmadventure.gen.ContentValidator
 import com.appsonar.thellmadventure.gen.PlayerText
@@ -139,12 +140,17 @@ object DialogApi {
         // Content channel: a new item only if allowed AND "erhalte:NEU" was reported.
         var newItemId: String? = null
         if (mayCreate && reported.any { it.trim() == "erhalte:NEU" }) {
+            // A gift never passes for an item of the plot; a repeated name gets a numeral.
+            val reserved = PlotPlacer.tags(save, emptyList())
             json.optJSONObject("neues_item")?.let { itemJson ->
-                ContentValidator.buildItem(itemJson, save.world)?.let { item ->
-                    item.holder = Item.holderNpc(npc.id) // moved into the inventory by erhalte→GiveItemToPlayer
-                    save.world.addItem(item)
-                    newItemId = item.id
-                }
+                ContentValidator.buildItem(itemJson, save.world)
+                    ?.takeIf { !reserved.isReserved(it.name) }
+                    ?.let { item ->
+                        item.name = ContentValidator.distinctName(save.world.items.values.map { it.name }, item.name, 40)
+                        item.holder = Item.holderNpc(npc.id) // moved into the inventory by erhalte→GiveItemToPlayer
+                        save.world.addItem(item)
+                        newItemId = item.id
+                    }
             }
         }
         val normalized = reported.map { if (it.trim() == "erhalte:NEU") "erhalte:${newItemId ?: "-"}" else it }

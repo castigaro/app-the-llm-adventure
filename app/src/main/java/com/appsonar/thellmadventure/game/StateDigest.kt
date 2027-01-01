@@ -127,7 +127,7 @@ object StateDigest {
         val view = PlotEngine.view(save) ?: return null
         val lines = mutableListOf(
             "ROTER FADEN (fest, vom Spiel geführt; verrate nie die Lösung, führe behutsam hin; " +
-                "Fadenelemente im Spiel genau unter ihrem Namen einführen):"
+                "Fadenelemente entstehen nur, wo das Spiel sie platziert – erfinde keine mit ihrem Namen):"
         )
         val stage = view.stage
         if (stage != null) {

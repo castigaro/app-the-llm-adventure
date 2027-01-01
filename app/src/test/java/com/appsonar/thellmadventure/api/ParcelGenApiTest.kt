@@ -4,12 +4,9 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.appsonar.common.llm.ProviderSettings
 import com.appsonar.thellmadventure.data.GameSave
-import com.appsonar.thellmadventure.world.GoalType
-import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.OutdoorMap
 import com.appsonar.thellmadventure.world.Parcel
-import com.appsonar.thellmadventure.world.SecretGoal
-import com.appsonar.thellmadventure.world.Story
+import com.appsonar.thellmadventure.world.PlotFixtures
 import com.appsonar.thellmadventure.world.Terrain
 import com.appsonar.thellmadventure.world.WorldState
 import okhttp3.mockwebserver.MockResponse
@@ -64,7 +61,7 @@ class ParcelGenApiTest {
         return GameSave(name = "T", world = world, roomId = GameSave.PLACE_OUTDOORS, ptx = 5, pty = 5)
     }
 
-    private fun validAnswer(goalHere: Boolean = false): String = JSONObject().apply {
+    private fun validAnswer(): String = JSONObject().apply {
         put("parzelle", JSONObject().apply {
             put("name", "Nebliges Moor")
             put("palette", "moos")
@@ -77,19 +74,25 @@ class ParcelGenApiTest {
             put("figuren", JSONArray())
         })
         put("fakt", "Im Moor blubbert es.")
-        put("zielHier", goalHere)
     }.toString()
 
-    private fun hiddenGoal(save: GameSave): Item {
+    @Test
+    fun `the engine places forced plot elements the AI skipped`() {
+        val save = saveWithStart()
         val world = save.world
-        val goal = Item(world.nextId("i"), "Amulett", holder = StorySynthApi.HOLDER_HIDDEN)
+        val goal = com.appsonar.thellmadventure.world.Item(world.nextId("i"), "Leuchtstein", holder = StorySynthApi.HOLDER_HIDDEN)
         world.addItem(goal)
-        world.story = Story(
-            title = "Das Echo",
-            premise = "Etwas wartet.",
-            secretGoal = SecretGoal(GoalType.BESITZE_ITEM, goal.id, paraphrase = "Das Amulett"),
-        )
-        return goal
+        world.plot = PlotFixtures.plot().also { it.bindings["G1"] = goal.id }
+        server.enqueue(anthropic(validAnswer()))
+
+        val parcel = ParcelGenApi.generate(context, save, gx = 1, gy = 0)
+
+        val plot = world.plot!!
+        val lantern = world.items[plot.bindings["G2"]]!!
+        // The AI's empty chest takes the lantern of the current stage.
+        assertEquals(lantern.id, parcel.props.single { it.name == "Moorkiste" }.itemId)
+        // Asked for, but not forced yet.
+        assertTrue(plot.bindings["L1"] == null && plot.bindings["X1"] == null)
     }
 
     @Test
@@ -133,36 +136,5 @@ class ParcelGenApiTest {
         assertNotNull(save.world.outdoor!!.parcelAt(0, 1))
         assertEquals("Nebliges Moor", parcel.name)
         assertEquals(2, server.requestCount)
-    }
-
-    @Test
-    fun `goal object is not placed before the minimum place count`() {
-        val save = saveWithStart()
-        val goal = hiddenGoal(save)
-        server.enqueue(anthropic(validAnswer(goalHere = true)))
-
-        ParcelGenApi.generate(context, save, gx = 1, gy = 0)
-
-        // The guard ignores zielHier: the goal stays hidden (only 2 places so far).
-        assertEquals(StorySynthApi.HOLDER_HIDDEN, goal.holder)
-    }
-
-    @Test
-    fun `goal object may be hidden once the minimum place count is reached`() {
-        val save = saveWithStart()
-        val goal = hiddenGoal(save)
-        // Fill the map up to the minimum place count (reached with the new one)
-        val outdoor = save.world.outdoor!!
-        var gx = 0
-        while (save.world.placeCount() < com.appsonar.thellmadventure.world.Limits.GOAL_MIN_PLACES - 1) {
-            gx++
-            outdoor.addParcel(Parcel(save.world.nextId("g"), gx, 1, "Füllgebiet"))
-        }
-        server.enqueue(anthropic(validAnswer(goalHere = true)))
-
-        val parcel = ParcelGenApi.generate(context, save, gx = 1, gy = 0)
-
-        assertTrue(goal.holder.startsWith("prop:"))
-        assertTrue(parcel.props.any { it.itemId == goal.id })
     }
 }

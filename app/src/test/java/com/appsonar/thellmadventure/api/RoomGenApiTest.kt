@@ -11,6 +11,7 @@ import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Limits
 import com.appsonar.thellmadventure.world.OutdoorMap
 import com.appsonar.thellmadventure.world.Parcel
+import com.appsonar.thellmadventure.world.PlotFixtures
 import com.appsonar.thellmadventure.world.Room
 import com.appsonar.thellmadventure.world.SecretGoal
 import com.appsonar.thellmadventure.world.Story
@@ -69,7 +70,7 @@ class RoomGenApiTest {
         return GameSave(name = "T", world = world, roomId = origin.id)
     }
 
-    private fun validAnswer(goalHere: Boolean = false): String = JSONObject().apply {
+    private fun validAnswer(): String = JSONObject().apply {
         put("raum", JSONObject().apply {
             put("name", "Stille Kammer")
             put("breite", 8)
@@ -82,7 +83,6 @@ class RoomGenApiTest {
             put("figuren", JSONArray())
         })
         put("fakt", "Hier riecht es nach altem Papier.")
-        put("zielHier", goalHere)
     }.toString()
 
     /** Hooks a hidden goal object together with a story into the world. */
@@ -150,55 +150,67 @@ class RoomGenApiTest {
     }
 
     @Test
-    fun `goal object is force-placed shortly before the room limit`() {
+    fun `the old goal placement is gone – a hidden goal stays hidden without a plot`() {
         val save = saveWithOrigin()
         val world = save.world
         val goal = hiddenGoal(save)
-        // Fill the world to just below the limit → forcePlace applies despite zielHier=false
-        while (world.rooms.size < Limits.MAX_PLACES - 2) {
-            world.addRoom(Room(world.nextId("r"), "Füllraum", 6, 4))
-        }
+        while (world.rooms.size < Limits.MAX_PLACES - 2) world.addRoom(Room(world.nextId("r"), "Füllraum", 6, 4))
         server.enqueue(anthropic(validAnswer()))
 
         val origin = world.room(save.roomId)!!
-        val room = RoomGenApi.generate(context, save, origin, origin.doors.first())
+        RoomGenApi.generate(context, save, origin, origin.doors.first())
 
-        // The goal now lies in a prop of the new room
-        assertTrue(goal.holder.startsWith("prop:"))
-        assertTrue(room.props.any { it.itemId == goal.id })
-    }
-
-    @Test
-    fun `goal object is not placed before the minimum room count`() {
-        val save = saveWithOrigin()
-        val goal = hiddenGoal(save)
-        // Only the start room exists – the AI wants to hide the goal anyway.
-        server.enqueue(anthropic(validAnswer(goalHere = true)))
-
-        val origin = save.world.room(save.roomId)!!
-        val room = RoomGenApi.generate(context, save, origin, origin.doors.first())
-
-        // The guard ignores zielHier: the goal stays hidden.
         assertEquals(StorySynthApi.HOLDER_HIDDEN, goal.holder)
-        assertTrue(room.props.none { it.itemId == goal.id })
+        val prompt = JSONObject(server.takeRequest().body.readUtf8()).toString()
+        assertTrue("zielHier" !in prompt && "PLATZIERE HIER" !in prompt)
     }
 
     @Test
-    fun `goal object may be hidden once the minimum room count is reached`() {
+    fun `the room realises the requested plot elements under their plan names`() {
         val save = saveWithOrigin()
         val world = save.world
         val goal = hiddenGoal(save)
-        // With the new room the world reaches exactly the minimum place count.
-        while (world.rooms.size < Limits.GOAL_MIN_PLACES - 1) {
-            world.addRoom(Room(world.nextId("r"), "Füllraum", 6, 4))
+        // The last stage is open: now the goal's door and the fire are asked for.
+        world.plot = PlotFixtures.plot().also {
+            it.bindings["G1"] = goal.id
+            it.progress.stageIndex = 3
         }
-        server.enqueue(anthropic(validAnswer(goalHere = true)))
+        server.enqueue(anthropic(JSONObject().apply {
+            put("raum", JSONObject().apply {
+                put("name", "Fischerstube"); put("breite", 8); put("hoehe", 6); put("palette", "holz"); put("planId", "")
+                put("tueren", JSONArray().put(JSONObject().apply {
+                    put("wand", "n"); put("pos", 4); put("verschlossen", true); put("hinweis", "Rost am Schloss.")
+                    put("name", "Schwere Tür"); put("planId", "L1")
+                }))
+                put("requisiten", JSONArray()
+                    .put(JSONObject().apply {
+                        put("typ", "kiste"); put("tx", 2); put("ty", 2); put("name", "Kiste"); put("farbe", 0); put("blockiert", true)
+                        put("enthaeltItem", JSONObject().put("name", "Laterne, leer").put("beschreibung", "Verbeult.").put("planId", "G2"))
+                        put("planId", "")
+                    })
+                    .put(JSONObject().apply {
+                        put("typ", "kamin"); put("tx", 5); put("ty", 2); put("name", "Feuerstelle"); put("farbe", 0); put("blockiert", true)
+                        put("enthaeltItem", JSONObject.NULL); put("planId", "X1")
+                    }))
+                put("figuren", JSONArray())
+            })
+            put("fakt", "Es riecht nach Tran.")
+        }.toString()))
 
         val origin = world.room(save.roomId)!!
         val room = RoomGenApi.generate(context, save, origin, origin.doors.first())
 
-        assertTrue(goal.holder.startsWith("prop:"))
-        assertTrue(room.props.any { it.itemId == goal.id })
+        val prompt = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue(prompt, "PLATZIERE HIER" in prompt && "L1 „Tür des Leuchtturms“" in prompt && "X1 „Leuchtfeuer“" in prompt)
+        val plot = world.plot!!
+        // Not requested here: the lantern in the chest is a plain filler.
+        assertTrue(plot.bindings["G2"] == null)
+        val door = room.doors.single { it.wall == Wall.N }
+        assertTrue(door.locked)
+        assertEquals("Tür des Leuchtturms", door.label)
+        assertEquals(world.doorKey(room.id, door), plot.bindings["L1"])
+        assertEquals("Leuchtfeuer", room.props.single { it.id == plot.bindings["X1"] }.name)
+        assertEquals(StorySynthApi.HOLDER_HIDDEN, goal.holder)
     }
 
     @Test

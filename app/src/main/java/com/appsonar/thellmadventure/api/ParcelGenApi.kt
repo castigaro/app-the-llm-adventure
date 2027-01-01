@@ -2,15 +2,14 @@ package com.appsonar.thellmadventure.api
 
 import android.content.Context
 import com.appsonar.thellmadventure.data.GameSave
+import com.appsonar.thellmadventure.game.PlotPlacer
 import com.appsonar.thellmadventure.game.StateDigest
 import com.appsonar.thellmadventure.gen.ResponseReader
 import com.appsonar.thellmadventure.gen.ContentValidator
+import com.appsonar.thellmadventure.gen.PlanTags
 import com.appsonar.thellmadventure.world.Frame
-import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Limits
 import com.appsonar.thellmadventure.world.Parcel
-import com.appsonar.thellmadventure.world.Prop
-import com.appsonar.thellmadventure.world.PropType
 import com.appsonar.thellmadventure.world.WorldState
 import org.json.JSONObject
 
@@ -20,16 +19,14 @@ import org.json.JSONObject
  * The seam edges of all existing neighbours are passed to the AI verbatim
  * (continue paths/water); but only the validator makes the seam reliable –
  * playability never depends on the AI. The pattern (one attempt, one retry
- * with error feedback) matches RoomGenApi.
+ * with error feedback) matches RoomGenApi, and so do the plot placements.
  */
 object ParcelGenApi {
 
     /** Result: the new parcel (already manifested and registered). */
     fun generate(context: Context, save: GameSave, gx: Int, gy: Int): Parcel {
         val world = save.world
-        val goalItem = world.story?.secretGoal?.goalId?.let { world.items[it] }
-        val goalUnplaced = goalItem?.holder == StorySynthApi.HOLDER_HIDDEN
-        val forcePlace = goalUnplaced && world.placeCount() >= Limits.MAX_PLACES - 2
+        val placements = PlotPlacer.nextBindings(save, PlotPlacer.PlaceKind.PARCEL)
 
         val system = buildString {
             appendLine(
@@ -39,6 +36,7 @@ object ParcelGenApi {
                     "Bestehendes wo sinnvoll. Antworte NUR mit einem JSON-Objekt nach dem vereinbarten Schema."
             )
             appendLine(Frame.catalogText())
+            appendLine(RoomGenApi.PLACE_RULE)
             appendLine()
             appendLine(StateDigest.build(save))
         }
@@ -60,15 +58,7 @@ object ParcelGenApi {
             )
             appendLine("requisiten/figuren: tx/ty ebenfalls lokal 0..${Limits.PARCEL - 1}, nur auf begehbarem Gelände.")
             appendLine("fakt: EIN knapper Satz, was dieses Gebiet zur Geschichte beiträgt.")
-            if (goalUnplaced && world.placeCount() + 1 >= Limits.GOAL_MIN_PLACES) {
-                appendLine(
-                    "Das geheime Zielobjekt ${goalItem!!.id} (${goalItem.name}) ist noch nicht versteckt. " +
-                        if (forcePlace) "Verstecke es JETZT hier: setze zielHier auf true."
-                        else "Setze zielHier auf true, wenn es hier gut versteckt wäre (nicht zu früh)."
-                )
-            } else {
-                appendLine("zielHier: immer false.")
-            }
+            PlotPlacer.promptLines(placements, PlotPlacer.PlaceKind.PARCEL).takeIf { it.isNotEmpty() }?.let(::appendLine)
             append("musikNeu: optional eine kurze, sanfte Melodie für dieses Gebiet (oder null).")
         }
 
@@ -77,7 +67,7 @@ object ParcelGenApi {
         // schema) easily exceed 2048 tokens.
         val raw = LlmClient.chat(context, system, turns, maxTokens = 8192, schema = Schemas.parcelGeneration())
         return try {
-            build(LlmClient.extractJson(raw), save, gx, gy, goalItem, forcePlace)
+            build(LlmClient.extractJson(raw), save, gx, gy, PlotPlacer.tags(save, placements))
         } catch (e: Exception) {
             if (e is LlmClient.ApiException && !e.message.orEmpty().startsWith("Antwort nicht lesbar")) throw e
             val retryTurns = turns +
@@ -87,7 +77,7 @@ object ParcelGenApi {
                     "Deine Antwort war ungültig (${e.message}). Antworte erneut, exakt nach Schema, nur JSON.",
                 )
             val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 8192, schema = Schemas.parcelGeneration())
-            build(LlmClient.extractJson(raw2), save, gx, gy, goalItem, forcePlace)
+            build(LlmClient.extractJson(raw2), save, gx, gy, PlotPlacer.tags(save, placements))
         }
     }
 
@@ -115,14 +105,7 @@ object ParcelGenApi {
         return lines
     }
 
-    private fun build(
-        json: JSONObject,
-        save: GameSave,
-        gx: Int,
-        gy: Int,
-        goalItem: Item?,
-        forcePlace: Boolean,
-    ): Parcel {
+    private fun build(json: JSONObject, save: GameSave, gx: Int, gy: Int, tags: PlanTags): Parcel {
         val world = save.world
         // Without an enforced schema the parcel sometimes sits directly at the top level.
         val parcelJson = ResponseReader.field(json, "parzelle") as? JSONObject
@@ -130,17 +113,8 @@ object ParcelGenApi {
             ?: throw ContentValidator.ValidationException("Feld 'parzelle' fehlt, erhalten: ${ResponseReader.fields(json)}")
 
         // buildParcel registers the parcel with its buildings/NPCs/items itself.
-        val parcel = ContentValidator.buildParcel(parcelJson, world, gx, gy)
-
-        // Hide the goal item if wanted or forced – with the same hard guard
-        // against a premature game end as for rooms.
-        val goalHereAllowed =
-            json.optBoolean("zielHier", false) && world.placeCount() >= Limits.GOAL_MIN_PLACES
-        if (goalItem != null && goalItem.holder == StorySynthApi.HOLDER_HIDDEN &&
-            (goalHereAllowed || forcePlace)
-        ) {
-            placeGoalItem(world, parcel, goalItem)
-        }
+        val parcel = ContentValidator.buildParcel(parcelJson, world, gx, gy, tags)
+        PlotPlacer.settle(save, PlotPlacer.Place.InParcel(parcel), tags)
 
         json.optJSONObject("musikNeu")?.let { melJson ->
             ContentValidator.buildMelody(melJson, world)?.let { spec ->
@@ -152,44 +126,5 @@ object ParcelGenApi {
         json.optString("fakt").takeIf { it.isNotBlank() }?.let { world.addFact(it.take(140)) }
         world.addFact("${parcel.id} ${parcel.name} aufgedeckt am Raster ($gx,$gy)")
         return parcel
-    }
-
-    /** Hides the goal item in a container prop of the new parcel. */
-    private fun placeGoalItem(world: WorldState, parcel: Parcel, goalItem: Item) {
-        val container = parcel.props.firstOrNull { it.itemId == null && it.type in RoomGenApi.CONTAINER_TYPES }
-            ?: parcel.props.firstOrNull { it.itemId == null }
-            ?: createFallbackContainer(world, parcel)
-        container.itemId = goalItem.id
-        goalItem.holder = Item.holderProp(container.id)
-        world.addFact("${goalItem.id} ruht nun in ${container.id} (${parcel.id})")
-    }
-
-    private fun createFallbackContainer(world: WorldState, parcel: Parcel): Prop {
-        val outdoor = world.outdoor
-        val g = Limits.PARCEL
-        var tile = parcel.originTx() + g / 2 to parcel.originTy() + g / 2
-        outer@ for (ly in 1 until g - 1) {
-            for (lx in 1 until g - 1) {
-                val tx = parcel.originTx() + lx
-                val ty = parcel.originTy() + ly
-                val free = parcel.terrainLocal(lx, ly).walkable &&
-                    parcel.props.none { it.tx == tx && it.ty == ty } &&
-                    outdoor?.buildings?.values?.none { it.covers(tx, ty) || it.doorTile() == tx to ty } != false
-                if (free) {
-                    tile = tx to ty
-                    break@outer
-                }
-            }
-        }
-        val prop = Prop(
-            id = world.nextId("p"),
-            type = PropType.KISTE,
-            tx = tile.first,
-            ty = tile.second,
-            name = "Unscheinbare Kiste",
-            colorSlot = 6,
-        )
-        parcel.props.add(prop)
-        return prop
     }
 }

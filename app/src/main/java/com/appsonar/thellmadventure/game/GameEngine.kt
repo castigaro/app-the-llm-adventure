@@ -3,7 +3,6 @@ package com.appsonar.thellmadventure.game
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.PROP_STATES
-import com.appsonar.thellmadventure.world.Wall
 
 /**
  * Everything that changes the world state runs as an [Effect] through this
@@ -25,9 +24,6 @@ sealed class Effect {
 
     /** Set a state of a prop (only keys from PROP_STATES). */
     class SetPropState(val propId: String, val key: String, val value: Boolean) : Effect()
-
-    /** Unlock a locked door. */
-    class UnlockDoor(val roomId: String, val wall: Wall, val pos: Int) : Effect()
 
     /** Gain a skill (must already be in world.skills). */
     class TeachSkill(val skillId: String) : Effect()
@@ -89,14 +85,6 @@ object GameEngine {
                         .firstOrNull { it.id == effect.propId } ?: return@forEach
                     prop.states[effect.key] = effect.value
                     world.addFact("${prop.id} ${effect.key}=${if (effect.value) "ja" else "nein"}")
-                }
-                is Effect.UnlockDoor -> {
-                    val room = world.room(effect.roomId) ?: return@forEach
-                    val door = room.doors.firstOrNull { it.wall == effect.wall && it.pos == effect.pos }
-                        ?: return@forEach
-                    if (!door.locked) return@forEach
-                    door.locked = false
-                    world.addFact("Tür ${room.id}.${door.wall.name} entriegelt")
                 }
                 is Effect.TeachSkill -> {
                     val skill = world.skills[effect.skillId] ?: return@forEach

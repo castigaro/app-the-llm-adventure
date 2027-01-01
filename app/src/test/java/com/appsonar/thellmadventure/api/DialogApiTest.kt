@@ -98,6 +98,31 @@ class DialogApiTest {
         assertTrue(server.takeRequest().body.readUtf8().contains("nie mit ihrer ID"))
     }
 
+    private fun gift(name: String) = JSONObject().apply {
+        put("sag", "Hier, nimm.")
+        put("optionen", JSONArray().put("Danke."))
+        put("effekte", JSONArray().put("erhalte:NEU"))
+        put("neues_item", JSONObject().put("name", name).put("beschreibung", "Ein Geschenk.")
+            .put("icon", JSONObject().put("motiv", "ring").put("material", "messing").put("farbe", 3).put("leuchtet", false).put("abgenutzt", false)))
+    }.toString()
+
+    @Test
+    fun `a gift with a used name is renamed, a gift with a plot name is refused`() {
+        val (save, npc) = saveWithNpc("Händler")
+        save.world.addItem(com.appsonar.thellmadventure.world.Item("i7", "Ring", holder = com.appsonar.thellmadventure.world.Item.HOLDER_CONSUMED))
+        save.world.plot = com.appsonar.thellmadventure.world.PlotFixtures.plot()
+        server.enqueue(anthropic(gift("Ring")))
+        server.enqueue(anthropic(gift("Lampenöl vom Hafen")))
+
+        val renamed = DialogApi.turn(context, save, npc, chosenOption = null)
+        val refused = DialogApi.turn(context, save, npc, chosenOption = null)
+
+        val given = save.world.items[(renamed.effects.single { it is Effect.GiveItemToPlayer } as Effect.GiveItemToPlayer).itemId]!!
+        assertEquals("Ring II", given.name)
+        assertTrue(refused.effects.none { it is Effect.GiveItemToPlayer })
+        assertTrue(save.world.items.values.none { "Lampenöl" in it.name })
+    }
+
     @Test
     fun `new item without erhalte-NEU is discarded`() {
         val (save, npc) = saveWithNpc("Händler") // may create

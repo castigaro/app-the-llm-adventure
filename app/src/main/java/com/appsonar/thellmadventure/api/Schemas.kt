@@ -96,6 +96,17 @@ object Schemas {
         "icon" to icon(),
     )
 
+    // planId is a plain string, empty unless the thing realises a plot element
+    // from PLATZIERE HIER – a nullable field would add a union per occurrence.
+
+    /** An item inside a prop; it may realise a plot item. */
+    private fun placedItem(): JSONObject = obj(
+        "name" to str(),
+        "beschreibung" to str(),
+        "icon" to icon(),
+        "planId" to str(),
+    )
+
     private fun appearance(): JSONObject = obj(
         "koerper" to enumOf<BodyShape>(),
         "farbeA" to int(),
@@ -118,7 +129,8 @@ object Schemas {
         "farbe" to int(),
         "zustaende" to states(),
         "blockiert" to bool(),
-        "enthaeltItem" to nullable(item()),
+        "enthaeltItem" to nullable(placedItem()),
+        "planId" to str(),
     )
 
     private fun door(): JSONObject = obj(
@@ -127,6 +139,7 @@ object Schemas {
         "verschlossen" to bool(),
         "hinweis" to nullable(str()),
         "name" to str(),
+        "planId" to str(),
     )
 
     private fun figure(): JSONObject = obj(
@@ -136,6 +149,7 @@ object Schemas {
         "aussehen" to appearance(),
         "tx" to int(),
         "ty" to int(),
+        "planId" to str(),
     )
 
     fun room(): JSONObject = obj(
@@ -146,6 +160,7 @@ object Schemas {
         "tueren" to arr(door()),
         "requisiten" to arr(prop()),
         "figuren" to arr(figure()),
+        "planId" to str(),
     )
 
     private fun building(): JSONObject = obj(
@@ -158,6 +173,7 @@ object Schemas {
         "farbe" to int(),
         "verschlossen" to bool(),
         "hinweis" to nullable(str()),
+        "planId" to str(),
     )
 
     /** A 12×12 outdoor parcel; gelaende = 12 rows of 12 terrain characters. */
@@ -168,6 +184,7 @@ object Schemas {
         "gebaeude" to arr(building()),
         "requisiten" to arr(prop()),
         "figuren" to arr(figure()),
+        "planId" to str(),
     )
 
     fun melody(): JSONObject = obj(
@@ -248,7 +265,6 @@ object Schemas {
     fun roomGeneration(): JSONObject = obj(
         "raum" to room(),
         "fakt" to str(),
-        "zielHier" to bool(),
         "musikNeu" to nullable(melody()),
     )
 
@@ -256,7 +272,6 @@ object Schemas {
     fun parcelGeneration(): JSONObject = obj(
         "parzelle" to parcel(),
         "fakt" to str(),
-        "zielHier" to bool(),
         "musikNeu" to nullable(melody()),
     )
 

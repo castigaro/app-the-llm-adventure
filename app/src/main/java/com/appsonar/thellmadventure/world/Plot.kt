@@ -346,6 +346,7 @@ sealed class PlotNotice {
     class StageCompleted(val title: String) : PlotNotice()
     class ItemGranted(val itemId: String) : PlotNotice()
     class KnowledgeLearned(val name: String) : PlotNotice()
+    class LockOpened(val name: String) : PlotNotice()
 }
 
 /** The complete plot of a run plus its progress and bindings. */

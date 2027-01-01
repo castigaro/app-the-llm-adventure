@@ -366,6 +366,9 @@ class Item(
         const val HOLDER_INVENTORY = "inv"
         const val HOLDER_CONSUMED = "verbraucht"
 
+        /** Exists for the plot but lies nowhere yet; the place builders put it into the world. */
+        const val HOLDER_HIDDEN = "versteckt"
+
         fun holderProp(propId: String) = "prop:$propId"
         fun holderNpc(npcId: String) = "npc:$npcId"
 
