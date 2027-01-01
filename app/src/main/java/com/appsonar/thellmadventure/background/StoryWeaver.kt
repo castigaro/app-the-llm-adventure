@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 object StoryWeaver {
 
     /** What is to be woven – enough to try it again. */
-    data class Job(val base: Frame.BaseStory, val tags: List<String>)
+    data class Job(val base: Frame.BaseStory, val answers: List<Frame.IntakeAnswer>)
 
     sealed interface State {
         data object Idle : State
@@ -36,7 +36,7 @@ object StoryWeaver {
 
     /** Overridable for tests. */
     internal var synthesis: (Context, Job) -> GameSave =
-        { context, job -> StorySynthApi.synthesize(context, job.base, job.tags) }
+        { context, job -> StorySynthApi.synthesize(context, job.base, job.answers) }
 
     /** Starts weaving; if something is already running, that one stays. */
     @Synchronized

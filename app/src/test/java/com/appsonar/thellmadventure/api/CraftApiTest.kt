@@ -85,6 +85,23 @@ class CraftApiTest {
     }
 
     @Test
+    fun `a crafted planned result fulfils its recipe in the plot`() {
+        val save = saveWithTwoItems()
+        save.world.plot = com.appsonar.thellmadventure.world.PlotFixtures.plot()
+        server.enqueue(anthropic(JSONObject().apply {
+            put("ergebnis", "neu")
+            put("text", "Das Öl glänzt im Glas.")
+            put("item", JSONObject().put("name", "Gefüllte Laterne").put("beschreibung", "Bereit.")
+                .put("icon", JSONObject().put("motiv", "laterne").put("material", "messing").put("farbe", 3).put("leuchtet", false).put("abgenutzt", false)))
+        }.toString()))
+
+        val res = CraftApi.craft(context, save, save.world.inventory().map { it.id })
+
+        assertTrue("craft:R1" in save.world.plot!!.progress.fulfilled)
+        assertEquals(res.newItem?.id, save.world.plot!!.bindings["G5"])
+    }
+
+    @Test
     fun `impossible combination is cached and not asked again the second time`() {
         val save = saveWithTwoItems()
         val ids = save.world.inventory().map { it.id }

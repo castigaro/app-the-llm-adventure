@@ -3,9 +3,11 @@ package com.appsonar.thellmadventure.api
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.appsonar.common.llm.ProviderSettings
+import com.appsonar.thellmadventure.game.MinimalPlot
 import com.appsonar.thellmadventure.world.Frame
 import com.appsonar.thellmadventure.world.GoalType
 import com.appsonar.thellmadventure.world.Item
+import com.appsonar.thellmadventure.world.PlotFixtures
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONArray
@@ -31,13 +33,22 @@ class StorySynthApiTest {
         server.start()
         LlmClient.resetForTest()
         LlmClient.anthropicUrl = server.url("/v1/messages").toString()
+        useModel("claude-sonnet-5")
+    }
+
+    private fun useModel(model: String) {
         ProviderSettings.save(
             context,
             primaryProvider = ProviderSettings.PROVIDER_ANTHROPIC,
-            anthropicKey = "sk-test", anthropicModel = "claude-sonnet-5", anthropicEnabled = true,
+            anthropicKey = "sk-test", anthropicModel = model, anthropicEnabled = true,
             openaiKey = "", openaiModel = "gpt-4o-mini", openaiEnabled = false,
         )
     }
+
+    private val answers = listOf(
+        Frame.IntakeAnswer("Wen sollen wir wecken?", "„Die Technikerin.“", "Technik steht im Mittelpunkt."),
+        Frame.IntakeAnswer("Was fühlst du?", "Trotz", "Das Ziel ist, sich zu behaupten."),
+    )
 
     @After
     fun teardown() {
@@ -80,13 +91,14 @@ class StorySynthApiTest {
             put("requisiten", JSONArray().put(JSONObject().put("typ", "terminal").put("tx", 2).put("ty", 1).put("name", "Terminal").put("farbe", 7).put("blockiert", true)))
             put("figuren", JSONArray())
         })
+        put("plan", PlotFixtures.planJson())
     }.toString()
 
     @Test
     fun `synthesis builds a story with secret goal, start area and inventory`() {
         server.enqueue(anthropic(validStory()))
 
-        val save = StorySynthApi.synthesize(context, Frame.baseStory("mondstation"), listOf("praktisch", "still"))
+        val save = StorySynthApi.synthesize(context, Frame.baseStory("mondstation"), answers)
 
         assertEquals("Das Echo der Station", save.name)
         assertEquals("Das Echo der Station", save.world.story?.title)
@@ -114,7 +126,7 @@ class StorySynthApiTest {
         }.toString()
         server.enqueue(anthropic(withoutBuildings))
 
-        val save = StorySynthApi.synthesize(context, Frame.baseStory("mondstation"), listOf("praktisch"))
+        val save = StorySynthApi.synthesize(context, Frame.baseStory("mondstation"), answers)
 
         val outdoor = save.world.outdoor!!
         assertEquals(1, outdoor.buildings.size)
@@ -128,7 +140,7 @@ class StorySynthApiTest {
         server.enqueue(anthropic("kein json hier"))       // 1st attempt fails
         server.enqueue(anthropic(validStory()))            // 2nd attempt succeeds
 
-        val save = StorySynthApi.synthesize(context, Frame.baseStory("mondstation"), listOf("praktisch"))
+        val save = StorySynthApi.synthesize(context, Frame.baseStory("mondstation"), answers)
 
         assertNotNull(save.world.story)
         assertEquals(2, server.requestCount)
@@ -143,7 +155,7 @@ class StorySynthApiTest {
     private fun story(modify: JSONObject.() -> Unit): String = JSONObject(validStory()).apply(modify).toString()
 
     private fun synthesize() =
-        StorySynthApi.synthesize(context, Frame.baseStory("mondstation"), listOf("praktisch"))
+        StorySynthApi.synthesize(context, Frame.baseStory("mondstation"), answers)
 
     private fun goalOf(save: com.appsonar.thellmadventure.data.GameSave): Item =
         save.world.items[save.world.story!!.secretGoal.goalId]!!
@@ -156,10 +168,11 @@ class StorySynthApiTest {
         assertEquals("Kernschlüssel", goalOf(synthesize()).name)
 
         val withSchema = JSONObject(server.takeRequest().body.readUtf8())
-        assertTrue(withSchema.has("output_config"))
+        assertTrue(withSchema.getJSONObject("output_config").has("format"))
         assertTrue("\"zielItem\": {" !in withSchema.getString("system"))
         val withoutSchema = JSONObject(server.takeRequest().body.readUtf8())
-        assertTrue(!withoutSchema.has("output_config"))
+        // output_config still carries the effort, but no format any more.
+        assertTrue(withoutSchema.optJSONObject("output_config")?.has("format") != true)
         assertTrue("\"zielItem\": {" in withoutSchema.getString("system"))
     }
 
@@ -217,5 +230,101 @@ class StorySynthApiTest {
         val message = runCatching { synthesize() }.exceptionOrNull()?.message.orEmpty()
 
         assertTrue(message, "startgebiet" in message && "titel" in message && "too complex" in message)
+    }
+
+    // ---- Plot ("roter Faden") --------------------------------------------------
+
+    private fun userPrompt(request: JSONObject): String {
+        val messages = request.getJSONArray("messages")
+        return messages.getJSONObject(messages.length() - 1).getString("content")
+    }
+
+    @Test
+    fun `synthesis reads the plot and binds it to the goal and the start`() {
+        server.enqueue(anthropic(validStory()))
+
+        val save = synthesize()
+        val plot = save.world.plot!!
+        val goal = goalOf(save)
+
+        assertEquals(4, plot.stages.size)
+        assertEquals(0, plot.progress.stageIndex)
+        // The finale's goal element IS the goal item – same name, one thing in the world.
+        assertEquals(goal.id, plot.bindings[plot.finale.goalId])
+        assertEquals("Kernschlüssel", plot.element(plot.finale.goalId)?.name)
+        assertEquals(1, save.world.items.values.count { it.name == "Kernschlüssel" })
+        assertEquals(GoalType.BESITZE_ITEM, save.world.story!!.secretGoal.type)
+        // A start element that is not in the start inventory is handed out.
+        val flint = save.world.items[plot.bindings["G4"]]!!
+        assertEquals("Feuerstein", flint.name)
+        assertEquals(Item.HOLDER_INVENTORY, flint.holder)
+    }
+
+    @Test
+    fun `synthesis thinks hard and hands over the answers verbatim`() {
+        server.enqueue(anthropic(validStory()))
+
+        synthesize()
+
+        val request = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("high", request.getJSONObject("output_config").getString("effort"))
+        assertTrue(request.getJSONObject("output_config").has("format"))
+        val prompt = userPrompt(request)
+        assertTrue(prompt, "Frage: „Wen sollen wir wecken?“ Antwort: „„Die Technikerin.““ Richtung: Technik steht im Mittelpunkt." in prompt)
+        // Sonnet plans as the medium tier.
+        assertTrue(prompt, "etappen: genau 4" in prompt && "wege: 1-2 " in prompt)
+    }
+
+    @Test
+    fun `the planner tier follows the model`() {
+        useModel("claude-haiku-5-5")
+        server.enqueue(anthropic(validStory()))
+
+        synthesize()
+
+        val prompt = userPrompt(JSONObject(server.takeRequest().body.readUtf8()))
+        assertTrue(prompt, "etappen: genau 3" in prompt && "wege: 1-1 " in prompt)
+    }
+
+    @Test
+    fun `an unsolvable plot is sent back once with the findings`() {
+        server.enqueue(anthropic(story {
+            getJSONObject("plan").getJSONArray("rezepte").getJSONObject(0).put("zutaten", JSONArray().put("G2").put("G2"))
+        }))
+        server.enqueue(anthropic(validStory()))
+
+        val save = synthesize()
+
+        assertEquals(2, server.requestCount)
+        server.takeRequest()
+        val retry = userPrompt(JSONObject(server.takeRequest().body.readUtf8()))
+        assertTrue(retry, "Rezept R1 braucht genau zwei verschiedene Zutaten" in retry)
+        assertEquals(listOf("G2", "G3"), save.world.plot!!.recipes.single().inputs)
+    }
+
+    @Test
+    fun `a plot unsolvable twice gives way to the minimal plot`() {
+        val broken = story { getJSONObject("plan").put("etappen", JSONArray()) }
+        repeat(2) { server.enqueue(anthropic(broken)) }
+
+        val save = synthesize()
+        val plot = save.world.plot!!
+
+        assertEquals(2, server.requestCount)
+        assertEquals("Eine erste Spur", plot.stages.first().title)
+        assertEquals(MinimalPlot.GOAL_ID, plot.finale.goalId)
+        assertEquals(goalOf(save).id, plot.bindings[MinimalPlot.GOAL_ID])
+        assertEquals("Das Echo der Station", save.name)
+    }
+
+    @Test
+    fun `a missing plan is asked for once`() {
+        server.enqueue(anthropic(story { remove("plan") }))
+        server.enqueue(anthropic(validStory()))
+
+        val save = synthesize()
+
+        assertEquals(2, server.requestCount)
+        assertEquals(4, save.world.plot!!.stages.size)
     }
 }

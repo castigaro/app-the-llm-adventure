@@ -3,9 +3,12 @@ package com.appsonar.thellmadventure
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
+import com.appsonar.thellmadventure.background.IntakeDrafter
 import com.appsonar.thellmadventure.data.SaveStore
 import com.appsonar.thellmadventure.background.StoryWeaver
 import com.appsonar.thellmadventure.world.DemoWorld
+import com.appsonar.thellmadventure.world.Frame
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -19,45 +22,82 @@ import org.robolectric.Shadows.shadowOf
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Rotating, minimising and recreation must not cancel the weaving. */
+/** Rotating, minimising and recreation must cancel neither the questions nor the weaving. */
 @RunWith(RobolectricTestRunner::class)
 class NewGameActivityTest {
 
-    private val original = StoryWeaver.synthesis
+    private val originalSynthesis = StoryWeaver.synthesis
+    private val originalDrafting = IntakeDrafter.drafting
     private val next = CountDownLatch(1)
     private val calls = AtomicInteger()
+    private val drafts = AtomicInteger()
+    private val woven = mutableListOf<StoryWeaver.Job>()
     private val controller = Robolectric.buildActivity(NewGameActivity::class.java)
+
+    /** Questions the AI "wrote" – different from the fixed ones. */
+    private val drafted = listOf(
+        question("Der Sand ist warm. Was tust du?"),
+        question("Ein Schiff am Horizont. Du …"),
+        question("Die Nacht bricht an. Du …"),
+    )
+
+    private fun question(text: String) = Frame.IntakeQuestion(
+        text,
+        listOf(
+            Frame.IntakeOption("$text A", "Richtung A"),
+            Frame.IntakeOption("$text B", "Richtung B"),
+            Frame.IntakeOption("$text C", "Richtung C"),
+        ),
+    )
 
     @Before
     fun setup() {
         SaveStore.resetForTest()
         StoryWeaver.acknowledge()
-        StoryWeaver.synthesis = { _, _ -> calls.incrementAndGet(); next.await(); DemoWorld.newSave("Gewebt") }
+        IntakeDrafter.acknowledge()
+        IntakeDrafter.drafting = { _, _ -> drafts.incrementAndGet(); drafted }
+        StoryWeaver.synthesis = { _, job ->
+            calls.incrementAndGet(); synchronized(woven) { woven.add(job) }; next.await(); DemoWorld.newSave("Gewebt")
+        }
     }
 
     @After
     fun teardown() {
         next.countDown()
-        StoryWeaver.synthesis = original
+        StoryWeaver.synthesis = originalSynthesis
+        IntakeDrafter.drafting = originalDrafting
         // Otherwise this screen still observes the StoryWeaver in the next test.
         controller.pause().stop().destroy()
+        IntakeDrafter.acknowledge()
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
+    /** Lets the drafter finish and the screen take the questions over. */
+    private fun settle() {
+        idle()
+        val end = System.currentTimeMillis() + 5_000
+        while (IntakeDrafter.state.value is IntakeDrafter.State.Drafting && System.currentTimeMillis() < end) Thread.sleep(10)
+        idle()
+    }
+
     private fun options(): ViewGroup = controller.get().findViewById(R.id.optionContainer)
+
+    private fun questionText(): String = controller.get().findViewById<TextView>(R.id.questionText).text.toString()
 
     private fun isLoading(): Boolean =
         controller.get().findViewById<View>(R.id.loadingOverlay).visibility == View.VISIBLE
 
+    private fun pick(index: Int) {
+        options().getChildAt(index).performClick()
+        settle()
+    }
+
     /** Picks the first story and answers every question with the first option. */
     private fun letWeave() {
         controller.setup()
-        idle()
-        while (options().childCount > 0) {
-            options().getChildAt(0).performClick()
-            idle()
-        }
+        settle()
+        while (options().childCount > 0) pick(0)
         assertTrue(isLoading())
     }
 
@@ -100,14 +140,51 @@ class NewGameActivityTest {
     }
 
     @Test
-    fun `answered questions survive a recreation`() {
+    fun `the AI questions are asked and handed over with answer and direction`() {
+        letWeave()
+
+        assertEquals(1, drafts.get())
+        val job = synchronized(woven) { woven.single() }
+        assertEquals(drafted.size, job.answers.size)
+        assertEquals(
+            Frame.IntakeAnswer("Der Sand ist warm. Was tust du?", "Der Sand ist warm. Was tust du? A", "Richtung A"),
+            job.answers.first(),
+        )
+    }
+
+    @Test
+    fun `answered questions survive a recreation without asking the AI again`() {
         controller.setup()
+        settle()
+        pick(0)
+        assertEquals(drafted[0].text, questionText())
+        pick(1)
+        assertEquals(drafted[1].text, questionText())
+
+        controller.recreate()
+        settle()
+
+        assertEquals(drafted[1].text, questionText())
+        assertEquals(1, drafts.get())
+    }
+
+    @Test
+    fun `questions still being written survive a recreation`() {
+        val release = CountDownLatch(1)
+        IntakeDrafter.drafting = { _, _ -> drafts.incrementAndGet(); release.await(); drafted }
+        controller.setup()
+        idle()
         options().getChildAt(0).performClick()
-        val question = controller.get().findViewById<android.widget.TextView>(R.id.questionText).text.toString()
+        idle()
+        assertTrue(isLoading())
 
         controller.recreate()
         idle()
+        assertTrue(isLoading())
+        release.countDown()
+        settle()
 
-        assertEquals(question, controller.get().findViewById<android.widget.TextView>(R.id.questionText).text.toString())
+        assertEquals(drafted[0].text, questionText())
+        assertEquals(1, drafts.get())
     }
 }

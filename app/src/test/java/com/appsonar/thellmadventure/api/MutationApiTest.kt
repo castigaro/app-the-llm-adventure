@@ -83,9 +83,37 @@ class MutationApiTest {
         val res = MutationApi.interact(context, save, room.id, prop, withItem = null)
 
         assertTrue(res.success)
-        assertEquals(2, res.effects.size)
+        assertEquals(2, res.effects.filterNot { it is Effect.Contact }.size)
         assertTrue(res.effects.any { it is Effect.SetPropState })
         assertTrue(res.effects.any { it is Effect.AddFact })
+        // The plot learns that the prop was handled.
+        assertTrue(res.effects.any { it is Effect.Contact && it.entityId == prop.id })
+    }
+
+    @Test
+    fun `a failed interaction leaves no fact behind`() {
+        val (save, room, prop) = saveWithProp()
+        server.enqueue(anthropic(response(false, "fakt:Die Kiste bleibt zu.", "zustand:${prop.id}.kaputt=an")))
+        val factsBefore = save.world.facts.size
+
+        val res = MutationApi.interact(context, save, room.id, prop, withItem = null)
+
+        assertFalse(res.success)
+        assertTrue(res.effects.none { it is Effect.AddFact || it is Effect.Contact })
+        assertEquals(factsBefore, save.world.facts.size)
+    }
+
+    @Test
+    fun `a successful use with an item is reported to the plot`() {
+        val (save, room, prop) = saveWithProp()
+        val key = com.appsonar.thellmadventure.world.Item(save.world.nextId("i"), "Schlüssel")
+        save.world.addItem(key)
+        server.enqueue(anthropic(response(true)))
+
+        val res = MutationApi.interact(context, save, room.id, prop, withItem = key)
+
+        val use = res.effects.filterIsInstance<Effect.UseItemOn>().single()
+        assertEquals(key.id to prop.id, use.itemId to use.targetId)
     }
 
     @Test

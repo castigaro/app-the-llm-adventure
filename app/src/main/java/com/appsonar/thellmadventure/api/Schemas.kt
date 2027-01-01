@@ -178,11 +178,65 @@ object Schemas {
         "melodie" to arr(arr(int())),
     )
 
+    /** Intake questions at game start: 3–4 questions with 3 answers and a direction each. */
+    fun intake(): JSONObject = obj(
+        "fragen" to arr(obj(
+            "frage" to str(),
+            "antworten" to arr(obj("text" to str(), "richtung" to str())),
+        )),
+    )
+
+    // The plot stays shallow: blocks and rewards are short strings
+    // ("besitze:G1", "oeffne:L1"), read and checked by PlotReader/PlotValidator.
+
+    private fun planElement(): JSONObject = obj(
+        "id" to str(),
+        "art" to enumStr(listOf("gegenstand", "figur", "wissen", "ort", "objekt")),
+        "name" to str(),
+        "beschreibung" to str(),
+        "rolle" to str(),
+    )
+
+    private fun planLock(): JSONObject = obj(
+        "id" to str(),
+        "art" to enumStr(listOf("gebaeude", "tuer", "behaelter")),
+        "name" to str(),
+        "oeffner" to arr(str()),
+        "inhalt" to arr(str()),
+    )
+
+    private fun planRecipe(): JSONObject = obj(
+        "id" to str(),
+        "zutaten" to arr(str()),
+        "werkzeug" to nullable(str()),
+        "ergebnis" to str(),
+    )
+
+    private fun planStage(): JSONObject = obj(
+        "titel" to str(),
+        "ziel" to str(),
+        "wege" to arr(arr(str())),
+        "belohnung" to arr(str()),
+        "hinweise" to arr(obj("wissen" to str(), "quelle" to str())),
+    )
+
+    /** The plot ("roter Faden") of the story synthesis. */
+    fun plan(): JSONObject = obj(
+        "elemente" to arr(planElement()),
+        "schloesser" to arr(planLock()),
+        "rezepte" to arr(planRecipe()),
+        "etappen" to arr(planStage()),
+        "geheimnisse" to arr(obj("id" to str(), "titel" to str(), "schloss" to str())),
+        "finale" to obj("ziel" to str(), "handlung" to str(), "zielObjekt" to nullable(str())),
+        "start" to arr(str()),
+    )
+
     /** Answer of the story synthesis at game start. */
     fun storySynthesis(): JSONObject = obj(
         "titel" to str(),
         "praemisse" to str(),
         "ton" to str(),
+        "plan" to plan(),
         "zielItem" to item(),
         "zielUmschreibung" to str(),
         "spielerAussehen" to appearance(),

@@ -2,6 +2,8 @@ package com.appsonar.thellmadventure.game
 
 import com.appsonar.thellmadventure.world.DemoWorld
 import com.appsonar.thellmadventure.world.GoalType
+import com.appsonar.thellmadventure.world.Item
+import com.appsonar.thellmadventure.world.PlotFixtures
 import com.appsonar.thellmadventure.world.SecretGoal
 import com.appsonar.thellmadventure.world.Story
 import org.junit.Assert.assertFalse
@@ -93,6 +95,46 @@ class StateDigestTest {
         val digest = StateDigest.build(save)
         assertTrue(digest.contains("(weitere: ${far.id} Fernes Lager)"))
         assertFalse(digest.contains("${far.id} Fernes Lager 6x4"))
+    }
+
+    @Test
+    fun `the ROTER FADEN shows the current stage, its ways and what the player knows`() {
+        val save = testSave()
+        save.world.plot = PlotFixtures.plot()
+        val lantern = Item(save.world.nextId("i"), "Leere Laterne", holder = Item.HOLDER_INVENTORY)
+        save.world.addItem(lantern)
+        PlotEngine.observe(save)
+        save.world.plot!!.progress.learned.add("W2")
+
+        val section = StateDigest.build(save).lines().dropWhile { !it.startsWith("ROTER FADEN") }
+
+        assertTrue(section.first().contains("verrate nie die Lösung"))
+        // Stage 1 is done (lantern in the inventory), stage 2 is current with both ways.
+        assertTrue(section[1], section[1].startsWith("ETAPPE 2/4 „Das Signal“: Finde heraus, wie man dem Turm ein Zeichen gibt."))
+        assertTrue(section[1], "WEGE: erfahre „Signalfolge“ | besitze „Lampenöl“ + besitze „Rostiger Schlüssel“=" in section[1])
+        assertTrue(section[1], section[1].endsWith(" ✓"))
+        assertTrue(section[2], section[2] == "HINWEISE: „Alte Fischerin“ kennt „Signalfolge“")
+        assertTrue(section[3], section[3].startsWith("ERFAHREN: „Die Meuterei“ (Der Wärter"))
+        // Later stages and the finale are not spoiled.
+        val digest = StateDigest.build(save)
+        assertFalse(digest.contains("Licht im Turm"))
+        assertFalse(digest.contains("Gefüllte Laterne"))
+    }
+
+    @Test
+    fun `gated items are marked so the places do not lay them out`() {
+        val save = testSave()
+        save.world.plot = PlotFixtures.plot().also { it.progress.stageIndex = 2 }
+
+        val digest = StateDigest.build(save)
+
+        assertTrue(digest, digest.contains("werke „Leere Laterne“ + „Lampenöl“ → „Gefüllte Laterne“ (mit „Feuerstein“)"))
+        assertTrue(digest, digest.contains("benutze „Gefüllte Laterne“ (wird gewerkt) an „Leuchtfeuer“"))
+    }
+
+    @Test
+    fun `a world without a plot has no ROTER FADEN`() {
+        assertFalse(StateDigest.build(testSave()).contains("ROTER FADEN"))
     }
 
     @Test

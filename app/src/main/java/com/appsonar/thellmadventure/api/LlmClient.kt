@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Shared HTTP core for Anthropic (Messages API) and OpenAI (Chat
  * Completions) – adapted from Kap-Krakenzahn, extended by:
- *  - maxTokens per call (dialogue 1024, room 4096, story/parcel 8192);
+ *  - maxTokens per call (dialogue 1024, room 4096, parcel 8192, story 12288);
  *    this means the visible answer – thinking phase and token reserve are
  *    set by [LlmRequestParams] per model,
  *  - optional Structured Outputs (JSON schema). Models that cannot do this
@@ -68,21 +68,27 @@ object LlmClient {
         httpClient = client
     }
 
+    /**
+     * One chat request. [effort] sets the thinking effort of the model (see
+     * [LlmRequestParams.Effort]); higher effort also waits longer for the answer.
+     */
     fun chat(
         context: Context,
         systemPrompt: String,
         turns: List<Turn>,
         maxTokens: Int = 1024,
         schema: JSONObject? = null,
+        effort: LlmRequestParams.Effort = LlmRequestParams.Effort.LOW,
     ): String {
         val config = ProviderSettings.activeConfig(context, ModelSet.CURRENT)
             ?: throw ApiException("Kein aktiver API-Key — in den App-Einstellungen hinterlegen.")
         val schemaKey = schema?.let { schemaKey(config, it) }
+        val call = Call(context, config, turns, maxTokens, effort)
 
         fun send(): String {
             val enforce = schemaKey != null && schemaKey !in rejectedSchemas
             val prompt = if (schema == null || enforce) systemPrompt else withTemplate(systemPrompt, schema)
-            return requestWithRetry(context, config, prompt, turns, maxTokens, schema.takeIf { enforce })
+            return requestWithRetry(call, prompt, schema.takeIf { enforce })
         }
 
         return try {
@@ -110,24 +116,36 @@ object LlmClient {
     fun rejectionReason(context: Context, schema: JSONObject): String? =
         ProviderSettings.activeConfig(context, ModelSet.CURRENT)?.let { rejectedSchemas[schemaKey(it, schema)] }
 
+    /** The model id of the active provider, null without a key. */
+    fun activeModel(context: Context): String? = ProviderSettings.activeConfig(context, ModelSet.CURRENT)?.model
+
+    /** What stays the same for every attempt of one chat request. */
+    private class Call(
+        val context: Context,
+        val config: ProviderSettings.ActiveConfig,
+        val turns: List<Turn>,
+        val maxTokens: Int,
+        val effort: LlmRequestParams.Effort,
+    )
+
+    /** The HTTP client for [effort]: the more the model thinks, the longer the first byte takes. */
+    private fun clientFor(effort: LlmRequestParams.Effort): OkHttpClient = when (effort) {
+        LlmRequestParams.Effort.LOW -> httpClient
+        LlmRequestParams.Effort.MEDIUM -> httpClient.newBuilder().readTimeout(MEDIUM_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
+        LlmRequestParams.Effort.HIGH -> httpClient.newBuilder().readTimeout(HIGH_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
+    }
+
     /**
      * Runs the request and repeats it on temporary server errors
      * (529 Overloaded, 429 rate limit, 5xx) with a growing delay. Always
      * runs on Dispatchers.IO – Thread.sleep is fine.
      */
-    private fun requestWithRetry(
-        context: Context,
-        config: ProviderSettings.ActiveConfig,
-        systemPrompt: String,
-        turns: List<Turn>,
-        maxTokens: Int,
-        schema: JSONObject?,
-    ): String {
+    private fun requestWithRetry(call: Call, systemPrompt: String, schema: JSONObject?): String {
         var delayMs = retryDelayMs
         var lastError: ApiException? = null
         repeat(MAX_TRANSIENT_ATTEMPTS) { attempt ->
             try {
-                return request(context, config, systemPrompt, turns, maxTokens, schema)
+                return request(call, systemPrompt, schema)
             } catch (e: java.net.UnknownHostException) {
                 // Offline/DNS: report clearly right away instead of failing generically.
                 throw ApiException("Keine Internetverbindung — der KI-Dienst ist nicht erreichbar.")
@@ -155,29 +173,17 @@ object LlmClient {
     /** HTTP 400 with a schema set – candidate for the no-schema fallback. */
     private class SchemaRejectedException(message: String) : IOException(message)
 
-    private fun request(
-        context: Context,
-        config: ProviderSettings.ActiveConfig,
-        systemPrompt: String,
-        turns: List<Turn>,
-        maxTokens: Int,
-        schema: JSONObject?,
-    ): String = if (config.provider == ProviderSettings.PROVIDER_OPENAI) {
-        requestOpenAi(context, config, systemPrompt, turns, maxTokens, schema)
-    } else {
-        requestAnthropic(context, config, systemPrompt, turns, maxTokens, schema)
-    }
+    private fun request(call: Call, systemPrompt: String, schema: JSONObject?): String =
+        if (call.config.provider == ProviderSettings.PROVIDER_OPENAI) {
+            requestOpenAi(call, systemPrompt, schema)
+        } else {
+            requestAnthropic(call, systemPrompt, schema)
+        }
 
-    private fun requestAnthropic(
-        context: Context,
-        config: ProviderSettings.ActiveConfig,
-        systemPrompt: String,
-        turns: List<Turn>,
-        maxTokens: Int,
-        schema: JSONObject?,
-    ): String {
+    private fun requestAnthropic(call: Call, systemPrompt: String, schema: JSONObject?): String {
+        val config = call.config
         val messages = JSONArray()
-        turns.forEach { turn ->
+        call.turns.forEach { turn ->
             messages.put(JSONObject().apply {
                 put("role", turn.role)
                 put("content", turn.text)
@@ -193,7 +199,7 @@ object LlmClient {
                     put("schema", schema)
                 }))
             }
-            LlmRequestParams.applyAnthropic(this, config.model, maxTokens)
+            LlmRequestParams.applyAnthropic(this, config.model, call.maxTokens, call.effort)
         }
 
         val request = Request.Builder()
@@ -203,7 +209,7 @@ object LlmClient {
             .post(body.toString().toRequestBody(JSON))
             .build()
 
-        httpClient.newCall(request).execute().use { response ->
+        clientFor(call.effort).newCall(request).execute().use { response ->
             val responseText = response.body?.string() ?: ""
             if (!response.isSuccessful) {
                 if (response.code == 400 && schema != null) {
@@ -217,7 +223,7 @@ object LlmClient {
             val json = JSONObject(responseText)
             json.optJSONObject("usage")?.let { usage ->
                 trackCost(
-                    context, ProviderSettings.PROVIDER_ANTHROPIC, config.model,
+                    call.context, ProviderSettings.PROVIDER_ANTHROPIC, config.model,
                     inputTokens = usage.optLong("input_tokens", 0L),
                     outputTokens = usage.optLong("output_tokens", 0L),
                 )
@@ -244,19 +250,13 @@ object LlmClient {
         }
     }
 
-    private fun requestOpenAi(
-        context: Context,
-        config: ProviderSettings.ActiveConfig,
-        systemPrompt: String,
-        turns: List<Turn>,
-        maxTokens: Int,
-        schema: JSONObject?,
-    ): String {
+    private fun requestOpenAi(call: Call, systemPrompt: String, schema: JSONObject?): String {
+        val config = call.config
         val messages = JSONArray().put(JSONObject().apply {
             put("role", "system")
             put("content", systemPrompt)
         })
-        turns.forEach { turn ->
+        call.turns.forEach { turn ->
             messages.put(JSONObject().apply {
                 put("role", turn.role)
                 put("content", turn.text)
@@ -265,7 +265,7 @@ object LlmClient {
         val body = JSONObject().apply {
             put("model", config.model)
             put("messages", messages)
-            LlmRequestParams.applyOpenAi(this, config.model, maxTokens)
+            LlmRequestParams.applyOpenAi(this, config.model, call.maxTokens, call.effort)
             if (schema != null) {
                 put("response_format", JSONObject().apply {
                     put("type", "json_schema")
@@ -284,7 +284,7 @@ object LlmClient {
             .post(body.toString().toRequestBody(JSON))
             .build()
 
-        httpClient.newCall(request).execute().use { response ->
+        clientFor(call.effort).newCall(request).execute().use { response ->
             val responseText = response.body?.string() ?: ""
             if (!response.isSuccessful) {
                 if (response.code == 400 && schema != null) {
@@ -298,7 +298,7 @@ object LlmClient {
             val json = JSONObject(responseText)
             json.optJSONObject("usage")?.let { usage ->
                 trackCost(
-                    context, ProviderSettings.PROVIDER_OPENAI, config.model,
+                    call.context, ProviderSettings.PROVIDER_OPENAI, config.model,
                     inputTokens = usage.optLong("prompt_tokens", 0L),
                     outputTokens = usage.optLong("completion_tokens", 0L),
                 )
@@ -344,6 +344,8 @@ object LlmClient {
 
     private const val TAG = "LlmAdventure"
     private const val READ_TIMEOUT_SECONDS = 300L
+    private const val MEDIUM_READ_TIMEOUT_SECONDS = 600L
+    private const val HIGH_READ_TIMEOUT_SECONDS = 900L
 
     /** Temporary server states for which a retry is worthwhile. */
     private val TRANSIENT_CODES = setOf(429, 500, 502, 503, 529)

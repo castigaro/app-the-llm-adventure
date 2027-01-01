@@ -66,7 +66,7 @@ object DialogApi {
 
         val turns = buildTurns(save, npc, chosenOption)
         val raw = LlmClient.chat(context, system, turns, maxTokens = 1024, schema = Schemas.dialog())
-        return try {
+        val turn = try {
             parse(LlmClient.extractJson(raw), save, npc, allowed.toSet(), mayCreate)
         } catch (e: Exception) {
             if (e is LlmClient.ApiException && !e.message.orEmpty().startsWith("Antwort nicht lesbar")) throw e
@@ -81,6 +81,9 @@ object DialogApi {
             val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 1024, schema = Schemas.dialog())
             parse(LlmClient.extractJson(raw2), save, npc, allowed.toSet(), mayCreate)
         }
+        // A real exchange (the player asked something) lets a hint source reveal its knowledge.
+        if (chosenOption == null) return turn
+        return Turn(turn.say, turn.options, turn.effects + Effect.Contact(npc.id))
     }
 
     /**

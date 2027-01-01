@@ -3,6 +3,7 @@ package com.appsonar.thellmadventure.data
 import com.appsonar.thellmadventure.world.DemoWorld
 import com.appsonar.thellmadventure.world.GoalType
 import com.appsonar.thellmadventure.world.Palette
+import com.appsonar.thellmadventure.world.PlotFixtures
 import com.appsonar.thellmadventure.world.SecretGoal
 import com.appsonar.thellmadventure.world.Story
 import org.json.JSONObject
@@ -62,6 +63,38 @@ class GameSaveTest {
         // States and item references are kept (the chest is outdoors)
         val chest = parcel.props.first { it.states["verschlossen"] == true }
         assertNotNull(chest.itemId)
+    }
+
+    @Test
+    fun `the plot is saved with the game`() {
+        val save = DemoWorld.newSave("Testwelt")
+        save.world.plot = PlotFixtures.plot().also {
+            it.progress.stageIndex = 1
+            it.progress.learned.add("W1")
+            it.bindings["G1"] = "i1"
+        }
+
+        val loaded = GameSave.fromJson(save.toJson())
+        val plot = loaded.world.plot!!
+
+        assertEquals(4, plot.stages.size)
+        assertEquals(1, plot.progress.stageIndex)
+        assertTrue("W1" in plot.progress.learned)
+        assertEquals("i1", plot.bindings["G1"])
+        // A clone carries the plot too.
+        assertEquals(1, save.cloneAs("Kopie").world.plot?.progress?.stageIndex)
+    }
+
+    @Test
+    fun `saves from before the plot are the old format`() {
+        assertEquals(3, GameSave.VERSION)
+        val json = DemoWorld.newSave("Vor dem Faden").toJson().put("version", 2)
+
+        val loaded = GameSave.fromJson(json)
+
+        assertTrue(loaded.version < GameSave.VERSION)
+        assertNull(loaded.world.plot)
+        assertEquals(GameSave.VERSION, DemoWorld.newSave("Neu").version)
     }
 
     @Test

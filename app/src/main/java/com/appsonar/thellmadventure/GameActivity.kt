@@ -30,6 +30,7 @@ import com.appsonar.thellmadventure.databinding.ActivityGameBinding
 import com.appsonar.thellmadventure.game.Effect
 import com.appsonar.thellmadventure.game.GameEngine
 import com.appsonar.thellmadventure.game.GoalChecker
+import com.appsonar.thellmadventure.game.PlotEngine
 import com.appsonar.thellmadventure.background.AiService
 import com.appsonar.thellmadventure.render.IsoView
 import com.appsonar.thellmadventure.ui.CraftingController
@@ -42,6 +43,7 @@ import com.appsonar.thellmadventure.world.Door
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Limits
 import com.appsonar.thellmadventure.world.Npc
+import com.appsonar.thellmadventure.world.PlotNotice
 import com.appsonar.thellmadventure.world.Prop
 import com.appsonar.thellmadventure.world.PropType
 import com.appsonar.thellmadventure.world.Room
@@ -525,12 +527,12 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     // ---- HUD ---------------------------------------------------------------
 
     /** Shows a message until the player taps it; remembers the last three. */
-    private fun comment(text: String) {
+    private fun comment(text: String, speak: Boolean = true) {
         binding.commentBar.text = text
         binding.commentBar.visibility = View.VISIBLE
         recentComments.addLast(text)
         while (recentComments.size > RECENT_COMMENTS) recentComments.removeFirst()
-        speaker.speak(this, text)
+        if (speak) speaker.speak(this, text)
     }
 
     private fun showRecentComments() {
@@ -735,10 +737,31 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
 
     /** Checks after every state change whether the secret goal is reached. */
     private fun checkGoal() {
+        announcePlot()
         if (GoalChecker.isReached(save)) {
             GameEngine.apply(save, listOf(Effect.EndGame))
             autosave()
             showEnding()
+        }
+    }
+
+    /** Tells the player what the plot engine did during the last state change (already saved). */
+    private fun announcePlot() {
+        val lines = PlotEngine.drainNotices(save).map { notice ->
+            when (notice) {
+                is PlotNotice.StageCompleted -> getString(R.string.plot_stage_done, notice.title)
+                is PlotNotice.ItemGranted ->
+                    getString(R.string.plot_item_granted, save.world.items[notice.itemId]?.name ?: notice.itemId)
+                is PlotNotice.KnowledgeLearned -> getString(R.string.plot_knowledge_learned, notice.name)
+            }
+        }
+        if (lines.isEmpty()) return
+        val text = lines.joinToString("\n")
+        // Silent: speaking would cut off the line that caused it.
+        comment(text, speak = false)
+        // The comment bar lies under an open dialogue, so the overlay shows it too.
+        if (binding.dialogOverlay.dialogRoot.visibility == View.VISIBLE) {
+            binding.dialogOverlay.dialogSpeech.append("\n\n$text")
         }
     }
 

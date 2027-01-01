@@ -70,12 +70,16 @@ object MutationApi {
         json.optJSONArray("effekte")?.let { arr ->
             for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(reported::add)
         }
-        val effects = WhitelistCatalog.resolve(save, reported, allowed.toSet())
+        val resolved = WhitelistCatalog.resolve(save, reported, allowed.toSet())
 
-        // Manifest successful interactions (cache + fact).
-        if (success) {
+        // Manifest successful interactions (cache + fact) and let the plot see them;
+        // a failure is not worth remembering, so its facts are dropped.
+        val effects = if (success) {
             save.world.mutationCache[key] = text
             save.world.addFact("Interaktion $key: ${text.take(80)}")
+            resolved + (withItem?.let { Effect.UseItemOn(it.id, prop.id) } ?: Effect.Contact(prop.id))
+        } else {
+            resolved.filterNot { it is Effect.AddFact }
         }
         return Result(text, success, effects, cached = false)
     }
