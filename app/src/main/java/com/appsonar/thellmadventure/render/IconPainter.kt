@@ -52,7 +52,7 @@ object IconPainter {
         val akzent = SLOT_COLORS[spec.colorIdx.coerceIn(0, SLOT_COLORS.size - 1)]
 
         if (spec.leuchtet) {
-            PaintKit.radialGlow(canvas, size * 0.5f, size * 0.52f, size * 0.36f, PaintKit.withAlpha(akzent, 110))
+            PaintKit.fleck(canvas, size * 0.5f, size * 0.52f, size * 0.44f, size * 0.44f, PaintKit.withAlpha(akzent, 130))
         }
         motif(canvas, motiv, size, grund, akzent)
         if (spec.abgenutzt) kratzer(canvas, size)

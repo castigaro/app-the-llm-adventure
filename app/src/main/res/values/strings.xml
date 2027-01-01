@@ -36,7 +36,7 @@
     <string name="help_what_title">Worum geht es?</string>
     <string name="help_what">Du erkundest eine Welt, die es vorher nicht gab. Jede Tür ins Ungewisse öffnet einen Raum, den die KI im Moment des Durchschreitens erfindet — und der dann bleibt. Aufgaben, Figuren und Gegenstände entstehen beim Spielen. Jede Partie ist anders.</string>
     <string name="help_controls_title">Steuerung</string>
-    <string name="help_controls">Tippe auf eine Kachel, um dorthin zu laufen. Tippe auf eine Requisite, um sie zu untersuchen oder aufzunehmen. Ziehe mit dem Finger, um die Kamera zu schwenken; der ⌖-Knopf zentriert wieder auf deine Figur. Über „▲ Inventar" öffnest du das ausklappbare Inventar.</string>
+    <string name="help_controls">Tippe auf eine Kachel, um dorthin zu laufen. Tippe auf eine Requisite, um sie zu untersuchen oder aufzunehmen. Ziehe mit dem Finger, um die Kamera zu schwenken; der ⌖-Knopf zentriert wieder auf deine Figur. Über „▲ Inventar" öffnest du das ausklappbare Inventar.\n\nViolettes Leuchten zeigt dir, wo es ins Unbekannte geht: an Türen, Häusern und am Rand des Nebels. Ein goldener Stern verrät, dass etwas zu finden ist.</string>
     <string name="help_key_title">Warum ein API-Key?</string>
     <string name="help_key">Das Spiel läuft lokal auf deinem Gerät und spricht direkt mit dem KI-Anbieter deiner Wahl. Der Key bleibt auf dem Gerät. Kosten entstehen nur für die tatsächlich erzeugten Inhalte und werden in den App-Einstellungen mitgezählt.</string>
 
@@ -133,7 +133,10 @@
     <string name="game_settings_title">Spiel-Einstellungen</string>
     <string name="settings_music">Hintergrundmusik</string>
     <string name="settings_music_volume">Musiklautstärke</string>
-    <string name="settings_sfx">Soundeffekte</string>
+    <string name="settings_sfx">Geräusche (Effekte, Schritte, Umgebung)</string>
+    <string name="settings_sfx_volume">Lautstärke der Geräusche</string>
+    <string name="settings_simple_graphics">Einfache Grafik</string>
+    <string name="settings_simple_graphics_hint">Spart Akku und hilft auf älteren Geräten: ohne Lichtstimmung, Funken und Atembewegung.</string>
     <string name="settings_tts">Vorlesen (Sprachausgabe)</string>
     <string name="settings_fullscreen">Vollbild-Standard</string>
 

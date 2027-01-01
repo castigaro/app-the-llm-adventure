@@ -17,9 +17,11 @@ import com.appsonar.thellmadventure.api.LlmClient
 import com.appsonar.thellmadventure.api.MutationApi
 import com.appsonar.thellmadventure.api.ParcelGenApi
 import com.appsonar.thellmadventure.api.RoomGenApi
+import com.appsonar.thellmadventure.audio.Boden
 import com.appsonar.thellmadventure.audio.MusicDirector
 import com.appsonar.thellmadventure.audio.Sfx
 import com.appsonar.thellmadventure.audio.Speaker
+import com.appsonar.thellmadventure.audio.Umgebung
 import com.appsonar.thellmadventure.data.AppSettings
 import com.appsonar.thellmadventure.data.DialogMessage
 import com.appsonar.thellmadventure.data.GameSave
@@ -41,6 +43,7 @@ import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Limits
 import com.appsonar.thellmadventure.world.Npc
 import com.appsonar.thellmadventure.world.Prop
+import com.appsonar.thellmadventure.world.PropType
 import com.appsonar.thellmadventure.world.Room
 import com.appsonar.thellmadventure.world.Wall
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +116,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             onCombine = ::onCraftCombine,
         )
         music = MusicDirector(this)
+        Sfx.vorbereiten()
         speaker = Speaker(this) { speaking -> music.duck(speaking) }
 
         // Zurück-Taste schließt zuerst offene Overlays.
@@ -145,6 +149,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     override fun onDestroy() {
         super.onDestroy()
         speaker.shutdown()
+        music.release()
     }
 
     override fun onResume() {
@@ -152,6 +157,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         resumedAt = System.currentTimeMillis()
         // Läuft noch eine Generierung, bleibt die Spielfläche ruhig (siehe setLoading).
         binding.isoView.animate = !busy
+        binding.isoView.einfach = AppSettings.isSimpleGraphics(this)
         applyFullscreen(AppSettings.isFullscreen(this))
         playRoomMusic()
     }
@@ -170,12 +176,35 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     private fun playRoomMusic() {
         if (save.roomId == GameSave.ORT_DRAUSSEN) {
             val parcel = save.world.outdoor?.parcelForTile(save.ptx, save.pty) ?: return
+            umgebungAnpassen(save.ptx, save.pty)
             music.switchTo(parcel.id, parcel.melodyId?.let { save.world.melodies[it] })
             return
         }
         val room = save.world.room(save.roomId) ?: return
         val spec = room.melodyId?.let { save.world.melodies[it] }
+        // Die Geräusche sind schneller gerechnet als die Musik — sie füllen die Pause.
+        umgebungAnpassen(save.ptx, save.pty)
         music.switchTo(room.id, spec)
+    }
+
+    /** Feuer, Wasser, Vögel …: je nach Ort und Abstand lauter oder leiser. */
+    private fun umgebungAnpassen(tx: Int, ty: Int) {
+        val map = save.world.outdoor
+        music.umgebung(
+            if (save.roomId == GameSave.ORT_DRAUSSEN && map != null) Umgebung.draussen(map, tx, ty)
+            else save.world.room(save.roomId)?.let { Umgebung.imRaum(it, tx, ty) }.orEmpty(),
+        )
+    }
+
+    override fun onSchritt(tx: Int, ty: Int) {
+        val boden = if (save.roomId == GameSave.ORT_DRAUSSEN) {
+            Boden.draussen(save.world.outdoor?.terrainAt(tx, ty))
+        } else {
+            val room = save.world.room(save.roomId) ?: return
+            Boden.imRaum(room.palette, aufTeppich = room.propAt(tx, ty)?.type == PropType.TEPPICH)
+        }
+        Sfx.schritt(this, boden)
+        umgebungAnpassen(tx, ty)
     }
 
     // ---- Ort & Bewegung -----------------------------------------------------
@@ -206,7 +235,10 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         rememberPlayerTile()
         val target = door.targetRoomId
         when {
-            door.locked -> comment(door.lockHint ?: getString(R.string.door_locked))
+            door.locked -> {
+                Sfx.play(this, Sfx.VERSCHLOSSEN)
+                comment(door.lockHint ?: getString(R.string.door_locked))
+            }
             target == null -> generateRoom(door)
             target.startsWith(RoomGenApi.WELT_PREFIX) -> {
                 // Tür nach draußen: vor die Gebäudetür auf die Karte treten.
@@ -232,7 +264,10 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         rememberPlayerTile()
         val target = building.targetRoomId
         when {
-            building.locked -> comment(building.lockHint ?: getString(R.string.building_locked))
+            building.locked -> {
+                Sfx.play(this, Sfx.VERSCHLOSSEN)
+                comment(building.lockHint ?: getString(R.string.building_locked))
+            }
             target == null -> generateInterior(building)
             else -> {
                 val targetRoom = save.world.room(target) ?: return
@@ -276,6 +311,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             // Kein Ortswechsel: der Nebel weicht, die Karte wächst weiter.
             // Die Terrain-Pictures der Nachbarn sind jetzt veraltet (Säume).
             binding.isoView.kartenCacheLeeren()
+            Sfx.play(this, Sfx.NEBEL)
             binding.roomLabel.text =
                 save.world.outdoor?.parcelForTile(save.ptx, save.pty)?.name ?: parcel.name
             commentNewPlace(parcel.name)
@@ -389,6 +425,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
 
     private fun runMutation(prop: Prop, withItem: Item?) {
         if (busy) return
+        Sfx.fuer(prop.type)?.let { Sfx.play(this, it) }
         // Cache-Treffer laufen sofort und offline (keine Effekte mehr).
         setLoading(true, getString(R.string.room_generating))
         lifecycleScope.launch {
@@ -421,6 +458,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     }
 
     override fun onBlockedTarget() {
+        Sfx.play(this, Sfx.ERROR)
         comment(getString(R.string.walk_blocked))
     }
 
@@ -584,6 +622,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     private fun openDialog(npc: Npc) {
         if (busy) return
         dialogNpc = npc
+        Sfx.play(this, Sfx.DIALOG)
         activeItemId = null
         binding.dialogOverlay.dialogRoot.visibility = View.VISIBLE
         binding.dialogOverlay.dialogNpcName.text = npc.name
@@ -640,7 +679,10 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { topMargin = resources.getDimensionPixelSize(R.dimen.option_gap) }
-                setOnClickListener { requestDialogTurn(npc, option) }
+                setOnClickListener {
+                    Sfx.play(this@GameActivity, Sfx.TIPP)
+                    requestDialogTurn(npc, option)
+                }
             }
             binding.dialogOverlay.dialogOptions.addView(button)
         }

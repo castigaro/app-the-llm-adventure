@@ -5,14 +5,15 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import com.appsonar.thellmadventure.data.AppSettings
-import kotlin.math.PI
-import kotlin.math.exp
-import kotlin.math.sin
+import com.appsonar.thellmadventure.world.PropType
+import java.util.concurrent.Executors
 
 /**
- * Kurze Soundeffekte — komplett synthetisiert (keine Audio-Assets, Muster
- * aus Kap-Krakenzahn). Jeder Clip wird einmal als PCM erzeugt und über einen
- * frischen AudioTrack abgespielt. Abschaltbar über [AppSettings].
+ * Kurze Soundeffekte — komplett synthetisiert ([SfxSynth], keine Audio-Assets).
+ * Rechnen, Anlegen und Abspielen laufen auf einem eigenen Thread, damit ein
+ * Schrittgeräusch nie ein Bild kostet. Jeder Clip behält seinen AudioTrack und
+ * wird beim nächsten Mal nur zurückgespult. Schalter und Lautstärke über
+ * [AppSettings].
  */
 object Sfx {
 
@@ -21,64 +22,67 @@ object Sfx {
     const val CRAFT = "craft"
     const val SUCCESS = "erfolg"
     const val ERROR = "fehler"
+    const val VERSCHLOSSEN = "verschlossen"
+    const val TIPP = "tipp"
+    const val DIALOG = "dialog"
+    const val NEBEL = "nebel"
+    const val HEBEL = "hebel"
+    const val TECHNIK = "technik"
 
-    private const val SAMPLE_RATE = 22050
+    val ALLE = listOf(PICKUP, DOOR, CRAFT, SUCCESS, ERROR, VERSCHLOSSEN, TIPP, DIALOG, NEBEL, HEBEL, TECHNIK)
 
-    fun play(context: Context, name: String) {
+    private val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "Sfx").apply { isDaemon = true } }
+
+    // Nur auf [thread] benutzt. Die Zahl gleichzeitig offener Tracks ist systemweit knapp.
+    private val pcm = HashMap<String, ShortArray>()
+    private val tracks = object : LinkedHashMap<String, AudioTrack>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, AudioTrack>): Boolean {
+            if (size <= MAX_TRACKS) return false
+            runCatching { eldest.value.release() }
+            return true
+        }
+    }
+    private var schrittNr = 0
+
+    fun play(context: Context, name: String) = spielen(context, name, 1f)
+
+    /** Ein Schritt auf [boden]; aufeinanderfolgende Schritte klingen nie gleich. */
+    fun schritt(context: Context, boden: Boden) {
+        schrittNr++
+        spielen(context, SfxSynth.schritt(boden, schrittNr * 7 % 5), if (schrittNr % 2 == 0) 0.62f else 0.54f)
+    }
+
+    /** Passendes Geräusch zum Benutzen einer Requisite, oder null. */
+    fun fuer(typ: PropType): String? = when (typ) {
+        PropType.HEBEL, PropType.ROHR -> HEBEL
+        PropType.TERMINAL, PropType.KONSOLE -> TECHNIK
+        PropType.KISTE, PropType.TRUHE, PropType.REGAL -> DOOR
+        else -> null
+    }
+
+    /** Rechnet alle Clips im Voraus, damit der erste Einsatz ohne Verzögerung kommt. */
+    fun vorbereiten() {
+        ALLE.forEach { name -> thread.execute { daten(name) } }
+    }
+
+    private fun daten(name: String): ShortArray? = pcm[name] ?: SfxSynth.render(name)?.also { pcm[name] = it }
+
+    private fun spielen(context: Context, name: String, staerke: Float) {
         if (!AppSettings.isSfxEnabled(context)) return
-        val pcm = clips[name] ?: return
-        runCatching { emit(pcm) }
-    }
-
-    private val clips: Map<String, ShortArray> by lazy {
-        mapOf(
-            PICKUP to arpeggio(listOf(660.0, 880.0, 1180.0), 60),
-            DOOR to sweep(180.0, 90.0, 320, 0.4),
-            CRAFT to arpeggio(listOf(440.0, 587.0, 740.0, 880.0), 70),
-            SUCCESS to arpeggio(listOf(523.0, 659.0, 784.0, 1046.0), 90),
-            ERROR to sweep(300.0, 120.0, 200, 0.35),
-        )
-    }
-
-    private fun sine(freq: Double, ms: Int, gain: Double): ShortArray {
-        val n = SAMPLE_RATE * ms / 1000
-        val out = ShortArray(n)
-        for (i in 0 until n) {
-            val t = i.toDouble() / SAMPLE_RATE
-            val env = envelope(i, n)
-            out[i] = (sin(2 * PI * freq * t) * env * gain * Short.MAX_VALUE).toInt().toShort()
+        val laut = AppSettings.sfxVolume(context) * staerke
+        if (laut <= 0f) return
+        thread.execute {
+            runCatching {
+                val daten = daten(name) ?: return@runCatching
+                val alt = tracks[name]
+                val track = if (alt != null) alt.also { it.stop(); it.reloadStaticData() } else neuerTrack(daten).also { tracks[name] = it }
+                track.setVolume(laut)
+                track.play()
+            }.onFailure { tracks.remove(name)?.let { t -> runCatching { t.release() } } }
         }
-        return out
     }
 
-    private fun arpeggio(freqs: List<Double>, msEach: Int): ShortArray {
-        val parts = freqs.map { sine(it, msEach, 0.35) }
-        val out = ShortArray(parts.sumOf { it.size })
-        var pos = 0
-        parts.forEach { it.copyInto(out, pos); pos += it.size }
-        return out
-    }
-
-    private fun sweep(fromHz: Double, toHz: Double, ms: Int, gain: Double): ShortArray {
-        val n = SAMPLE_RATE * ms / 1000
-        val out = ShortArray(n)
-        var phase = 0.0
-        for (i in 0 until n) {
-            val frac = i.toDouble() / n
-            val freq = fromHz + (toHz - fromHz) * frac
-            phase += 2 * PI * freq / SAMPLE_RATE
-            out[i] = (sin(phase) * envelope(i, n) * gain * Short.MAX_VALUE).toInt().toShort()
-        }
-        return out
-    }
-
-    private fun envelope(i: Int, n: Int): Double {
-        val attack = (n * 0.05).toInt().coerceAtLeast(1)
-        val a = if (i < attack) i.toDouble() / attack else 1.0
-        return a * exp(-3.0 * i / n)
-    }
-
-    private fun emit(pcm: ShortArray) {
+    private fun neuerTrack(pcm: ShortArray): AudioTrack {
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -88,23 +92,17 @@ object Sfx {
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setSampleRate(SAMPLE_RATE)
+                    .setSampleRate(Klang.RATE)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .build(),
             )
             .setBufferSizeInBytes(pcm.size * 2)
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
         track.write(pcm, 0, pcm.size)
-        track.setNotificationMarkerPosition(pcm.size)
-        track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
-            override fun onMarkerReached(t: AudioTrack?) {
-                runCatching { t?.release() }
-            }
-
-            override fun onPeriodicNotification(t: AudioTrack?) {}
-        })
-        track.play()
+        return track
     }
+
+    private const val MAX_TRACKS = 12
 }
