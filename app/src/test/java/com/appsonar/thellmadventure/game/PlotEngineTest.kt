@@ -256,6 +256,44 @@ class PlotEngineTest {
     }
 
     @Test
+    fun `the talk count starts anew when the figure has new knowledge to reveal`() {
+        val scene = scene()
+        val save = scene.save
+        val base = save.plot()
+        val stages = base.stages.mapIndexed { i, s ->
+            val hints = when (i) { 0 -> listOf(Hint("W1", "F1")); 1 -> listOf(Hint("W2", "F1")); else -> emptyList() }
+            Stage(s.id, s.title, s.goal, s.ways, s.rewards, hints)
+        }
+        save.world.plot = Plot(base.elements, base.locks, base.recipes, stages, base.secrets, base.finale, base.start, bindings = base.bindings)
+        save.plot().bindings["F1"] = scene.fisher.id
+
+        repeat(2) { assertFalse(PlotEngine.noteTalk(save, scene.fisher.id, revealed = false)) }
+        // W1 is learned elsewhere and stage 2 begins: now W2 is pending, counted from zero.
+        GameEngine.apply(save, listOf(Effect.LearnKnowledge("W1", "Tagebuch"), Effect.TakeItem(scene.lantern.id)))
+        assertEquals(listOf("W2"), PlotEngine.figureKnowledge(save, scene.fisher.id)!!.revealable.map { it.id })
+        assertFalse(PlotEngine.noteTalk(save, scene.fisher.id, revealed = false))
+        assertFalse(PlotEngine.noteTalk(save, scene.fisher.id, revealed = false))
+        assertTrue(PlotEngine.noteTalk(save, scene.fisher.id, revealed = false))
+    }
+
+    @Test
+    fun `a step on a lock counts however the lock opened`() {
+        val scene = scene()
+        val save = scene.save
+        val base = save.plot()
+        // Stage 1 asks to use the key on the tower door, but the door opens with the flint already carried.
+        val stages = base.stages.mapIndexed { i, s -> if (i == 0) Stage(s.id, s.title, s.goal, listOf(Way(listOf(Block.Use("G6", "L1")))), s.rewards, s.hints) else s }
+        val locks = listOf(Lock("L1", LockKind.DOOR, "Tür des Leuchtturms", listOf(Block.Own("G4")), listOf("G1")), base.locks[1])
+        save.world.plot = Plot(base.elements, locks, base.recipes, stages, base.secrets, base.finale, base.start, bindings = base.bindings)
+
+        PlotEngine.observe(save)
+
+        assertTrue("L1" in save.plot().progress.opened)
+        assertTrue("use:G6@L1" in save.plot().progress.fulfilled)
+        assertEquals("S1", save.plot().progress.completed.first())
+    }
+
+    @Test
     fun `a figure teaches nothing by mere contact`() {
         val scene = scene()
         scene.save.plot().bindings["F1"] = scene.fisher.id

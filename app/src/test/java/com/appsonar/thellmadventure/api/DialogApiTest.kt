@@ -216,13 +216,48 @@ class DialogApiTest {
     }
 
     @Test
-    fun `a mute figure answers with gestures`() {
-        val (save, npc) = saveWithNpc("Stummer Fährmann")
-        server.enqueue(say("Er nickt und deutet zum Steg."))
+    fun `whether a figure speaks is left to the AI's reading of its card`() {
+        val portier = Npc("n7", "Bertram", "r1", 2, 2, characterCard = "Spricht nicht gern über den Krieg.", role = "Portier")
+        val mute = Npc("n8", "Ole", "r1", 3, 3, characterCard = "Stumm seit dem Sturm; zeigt, was er meint.", role = "Fährmann")
+        listOf(portier, mute).forEach { npc ->
+            val (save, _) = saveWithNpc("Wächter")
+            save.world.addNpc(npc)
+            server.enqueue(say("Guten Tag."))
 
-        DialogApi.turn(context, save, npc, chosenOption = null)
+            DialogApi.turn(context, save, npc, chosenOption = null)
 
-        assertTrue(system().contains("Diese Figur spricht nicht"))
+            val prompt = system()
+            // The same rule for everyone, no code path forces gestures.
+            assertEquals(1, prompt.split(DialogApi.MUTE_RULE).size - 1)
+            assertFalse(prompt.contains("Diese Figur spricht nicht"))
+        }
+    }
+
+    @Test
+    fun `a conversation served from the cache still releases the knowledge`() {
+        val (save, npc) = plotFigure()
+        server.enqueue(say("Hm."))
+
+        val turns = (1..4).map { DialogApi.turn(context, save, npc, chosenOption = "Und sonst?") }
+
+        assertEquals(1, server.requestCount)
+        val released = turns.indexOfFirst { t -> t.effects.any { it is Effect.LearnKnowledge } }
+        assertEquals("the third question lets it through", 2, released)
+        assertTrue(save.dialogCache.values.single().knowledge == listOf("W1"))
+    }
+
+    @Test
+    fun `a choice after a different line of the figure is asked anew`() {
+        val (save, npc) = saveWithNpc("Wächter")
+        server.enqueue(say("Was willst du?"))
+        server.enqueue(say("Schon wieder?"))
+
+        DialogApi.turn(context, save, npc, chosenOption = "Und sonst?")
+        save.historyFor(npc.id).add(com.appsonar.thellmadventure.data.DialogMessage(com.appsonar.thellmadventure.data.DialogMessage.ROLE_NPC, "Etwas ganz anderes."))
+        val again = DialogApi.turn(context, save, npc, chosenOption = "Und sonst?")
+
+        assertEquals(2, server.requestCount)
+        assertEquals("Schon wieder?", again.say)
     }
 
     private fun gift(name: String) = JSONObject().apply {

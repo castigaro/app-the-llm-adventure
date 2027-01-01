@@ -46,13 +46,21 @@ object DialogApi {
      */
     fun turn(context: Context, save: GameSave, npc: Npc, chosenOption: String?): Turn {
         val cacheKey = cacheKey(save, npc, chosenOption)
+        val knowledge = PlotEngine.figureKnowledge(save, npc.id)
         save.dialogCache[cacheKey]?.let { cached ->
             // Its world effects were applied the first time; revealing knowledge again is harmless.
-            return Turn(cached.say, cached.options, cached.knowledge.map { Effect.LearnKnowledge(it, npc.name) })
+            var learned = cached.knowledge
+            // A conversation served from the cache still counts for the fallback.
+            if (knowledge != null && chosenOption != null && knowledge.revealable.isNotEmpty() && learned.isEmpty() &&
+                PlotEngine.noteTalk(save, npc.id, revealed = false)
+            ) {
+                learned = listOf(knowledge.revealable.first().id)
+                save.dialogCache[cacheKey] = CachedTurn(cached.say, cached.options, learned)
+            }
+            return Turn(cached.say, cached.options, learned.map { Effect.LearnKnowledge(it, npc.name) })
         }
         val allowed = WhitelistCatalog.forDialog(save, npc)
         val mayCreate = mayCreate(save, npc)
-        val knowledge = PlotEngine.figureKnowledge(save, npc.id)
 
         val system = buildString {
             appendLine(
@@ -76,12 +84,7 @@ object DialogApi {
                         "zur Rolle passenden Gegenstand geben. Nur wenn es die Szene wirklich verlangt."
                 )
             }
-            if (isMute(npc)) {
-                appendLine(
-                    "- Diese Figur spricht nicht: sag beschreibt in der dritten Person ihre Gesten, Blicke und " +
-                        "Zeichen (z. B. „Sie nickt und deutet zum Turm.“), nie nur „…“."
-                )
-            }
+            appendLine(MUTE_RULE)
             knowledge?.let { appendLine(knowledgeRules(save, it)) }
             append("Bleib im Rahmen der Story. Erfinde nichts, was der Spielwelt widerspricht.")
         }
@@ -119,9 +122,17 @@ object DialogApi {
         return Turn(parsed.say, parsed.options, effects)
     }
 
-    /** The cache key: figure, stage and the normalised choice (empty for the opening). */
-    private fun cacheKey(save: GameSave, npc: Npc, chosenOption: String?): String =
-        "${npc.id}|${save.world.plot?.progress?.stageIndex ?: 0}|${PlotNames.normalize(chosenOption.orEmpty())}"
+    /**
+     * The cache key: figure, stage, the normalised choice and – after the
+     * opening – a short hash of the figure's previous line, so a generic
+     * choice does not get an answer that followed a different line.
+     */
+    private fun cacheKey(save: GameSave, npc: Npc, chosenOption: String?): String {
+        val base = "${npc.id}|${save.world.plot?.progress?.stageIndex ?: 0}|${PlotNames.normalize(chosenOption.orEmpty())}"
+        if (chosenOption == null) return base
+        val previous = save.historyFor(npc.id).lastOrNull { it.role == DialogMessage.ROLE_NPC }?.text.orEmpty()
+        return "$base|${Integer.toHexString(previous.hashCode())}"
+    }
 
     /** What a plot figure may reveal now, what it revealed, and how far it may steer. */
     private fun knowledgeRules(save: GameSave, knowledge: PlotEngine.FigureKnowledge): String = buildString {
@@ -147,16 +158,10 @@ object DialogApi {
         )
     }
 
-    /** The card or role says this figure does not speak. */
-    private fun isMute(npc: Npc): Boolean {
-        val text = "${npc.role} ${npc.characterCard}".lowercase()
-        return MUTE_WORDS.any { it in text }
-    }
-
-    private val MUTE_WORDS = listOf(
-        "stumm", "spricht nicht", "sprechen kann", "kann nicht sprechen", "wortlos", "redet nicht",
-        "sprachlos", "ohne worte", "ohne stimme", "gebärde", "gebaerde", "tier",
-    )
+    /** Whether a figure speaks is the AI's reading of its card; the rule is always there. */
+    internal const val MUTE_RULE =
+        "- Ist die Figur laut Karte stumm oder ein Tier, beschreibt sag in der dritten Person ihre Gesten, " +
+            "Blicke und Laute (z. B. „Sie nickt und deutet zum Turm.“), nie nur „…“; alle anderen sprechen."
 
     /** History entries sent to the AI; the stored history stays complete for the player. */
     const val HISTORY_SENT = 12

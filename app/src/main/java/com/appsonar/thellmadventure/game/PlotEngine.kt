@@ -279,16 +279,20 @@ object PlotEngine {
      */
     fun noteTalk(save: GameSave, npcId: String, revealed: Boolean): Boolean {
         val plot = save.world.plot ?: return false
+        // Counted per figure and per set of knowledge it may reveal: new knowledge starts from zero.
+        val pending = figureKnowledge(save, npcId)?.revealable?.joinToString(",") { it.id }.orEmpty()
+        val key = "$npcId|$pending"
+        plot.progress.talks.keys.removeAll { it.startsWith("$npcId|") && it != key }
         if (revealed) {
-            plot.progress.talks.remove(npcId)
+            plot.progress.talks.remove(key)
             return false
         }
-        val count = (plot.progress.talks[npcId] ?: 0) + 1
+        val count = (plot.progress.talks[key] ?: 0) + 1
         if (count >= TALKS_BEFORE_FALLBACK) {
-            plot.progress.talks.remove(npcId)
+            plot.progress.talks.remove(key)
             return true
         }
-        plot.progress.talks[npcId] = count
+        plot.progress.talks[key] = count
         return false
     }
 
@@ -386,6 +390,8 @@ object PlotEngine {
     private fun open(save: GameSave, plot: Plot, lock: Lock) {
         if (!plot.progress.opened.add(lock.id)) return
         val world = save.world
+        // However it opened: a step "use something on this lock" is done now.
+        plot.allBlocks().filterIsInstance<Block.Use>().filter { it.targetId == lock.id }.forEach { plot.progress.fulfilled.add(it.key) }
         world.addFact("„${lock.name}“ ist geöffnet")
         plot.notices.add(PlotNotice.LockOpened(lock.name))
         val bound = plot.bindings[lock.id]
