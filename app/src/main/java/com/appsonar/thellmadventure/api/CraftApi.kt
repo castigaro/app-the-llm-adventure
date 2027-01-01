@@ -1,20 +1,23 @@
 package com.appsonar.thellmadventure.api
 
 import android.content.Context
+import com.appsonar.thellmadventure.R
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.PlotEngine
-import com.appsonar.thellmadventure.game.PlotPlacer
-import com.appsonar.thellmadventure.gen.ContentValidator
+import com.appsonar.thellmadventure.game.StateDigest
 import com.appsonar.thellmadventure.gen.PlayerText
+import com.appsonar.thellmadventure.world.IconSpec
 import com.appsonar.thellmadventure.world.Item
+import com.appsonar.thellmadventure.world.ItemRole
+import com.appsonar.thellmadventure.world.PlotRecipe
 import com.appsonar.thellmadventure.world.Recipe
-import org.json.JSONObject
 
 /**
- * Crafting referee: 2–3 items → 1 new one. The AI judges a combination
- * ONCE; the result (new item or "impossible") is cached as a recipe fact
- * and stays fixed from then on – a cache hit runs without any API call.
- * The ingredients are consumed only on success.
+ * The workbench: exactly two items. Only planned recipes succeed, and the
+ * engine makes them without an AI call – the planned result appears, the
+ * inputs are used up except tools, the recipe's step counts for the plot.
+ * Any other pair creates and consumes nothing; the AI gives a one-sentence
+ * reason once, which is cached for that pair.
  */
 object CraftApi {
 
@@ -25,94 +28,72 @@ object CraftApi {
         val newItem: Item?,
     )
 
-    /**
-     * Combines the items with the [inputIds] (2–3, from the inventory).
-     * A cache hit returns immediately; otherwise one AI call. On success the
-     * ingredients are consumed and the new item is put into the inventory.
-     */
     fun craft(context: Context, save: GameSave, inputIds: List<String>): Result {
         val world = save.world
-        val inputs = inputIds.mapNotNull { world.items[it] }
-            .filter { it.holder == Item.HOLDER_INVENTORY }
-        if (inputs.size < 2) {
-            return Result(false, "Dafür brauchst du mindestens zwei Gegenstände.", null)
+        val inputs = inputIds.mapNotNull { world.items[it] }.filter { it.holder == Item.HOLDER_INVENTORY }.distinctBy { it.id }
+        if (inputs.size != 2) return Result(false, context.getString(R.string.craft_need_two), null)
+
+        PlotEngine.plannedRecipe(save, inputs[0].id, inputs[1].id)?.let { recipe ->
+            return makePlanned(context, save, recipe, inputs)
         }
 
-        // Cache hit?
-        world.recipeFor(inputs.map { it.id })?.let { recipe ->
-            return replay(save, recipe, inputs)
+        // Known pair: the reason given once stays the answer (results of older versions do not count).
+        val key = Recipe.key(inputs.map { it.id })
+        world.recipes.firstOrNull { it.outputItemId == null && Recipe.key(it.inputs) == key }?.let { known ->
+            return Result(false, known.text.ifBlank { context.getString(R.string.craft_impossible) }, null)
         }
 
         val system = buildString {
             appendLine(
-                "Du bist der Spielleiter eines deutschsprachigen Adventures und beurteilst, ob sich " +
-                    "Gegenstände sinnvoll VERBINDEN lassen. Antworte NUR mit JSON: " +
-                    "{\"ergebnis\": \"neu\"|\"unmoeglich\", \"text\": \"…\", \"item\": {…}}. " +
-                    "Das Feld item nur bei ergebnis=neu."
+                "Du bist der Erzähler eines deutschsprachigen Adventures. Der Spieler versucht an der Werkbank, " +
+                    "zwei Gegenstände zu verbinden, doch das ergibt nichts. Antworte NUR mit JSON: {\"text\": \"…\"}."
             )
-            appendLine(com.appsonar.thellmadventure.game.StateDigest.build(save))
+            appendLine(StateDigest.build(save))
             appendLine()
             appendLine("REGELN:")
-            appendLine("- Nur verbinden, was in DIESER Welt plausibel ein neues, nützliches Ding ergibt.")
-            appendLine("- item: der neue Gegenstand (name, beschreibung, icon aus dem Katalog).")
-            appendLine("- text nennt Dinge beim Namen, nie mit ihrer ID.")
-            append("- Im Zweifel ergebnis=unmoeglich mit einem kurzen, atmosphärischen text.")
+            appendLine("- text: EIN kurzer, stimmiger Satz, warum diese beiden Dinge nicht zusammenpassen.")
+            appendLine("- Kein neuer Gegenstand, keine Wirkung, kein Hinweis auf die Lösung eines Rätsels.")
+            append("- Nenne Dinge beim Namen, nie mit ihrer ID.")
         }
-        val ingredients = inputs.joinToString(", ") { "${it.name} (${it.id})" }
-        val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, "Der Spieler verbindet: $ingredients."))
-        val raw = LlmClient.chat(context, system, turns, maxTokens = 1024, schema = Schemas.craft())
-        val json = LlmClient.extractJson(raw)
-
-        val success = json.optString("ergebnis").equals("neu", ignoreCase = true)
-        val text = PlayerText.withoutIds(json.optString("text")).ifBlank {
-            if (success) "Die Teile fügen sich zusammen." else "Das passt nicht zusammen."
-        }.take(200)
-
-        if (!success) {
-            // Cache "impossible" as a recipe – from now on without an API call. No fact:
-            // the digest lists the recipe anyway, and failures are not worth remembering.
-            world.recipes.add(Recipe(world.nextId("c"), inputs.map { it.id }.sorted(), null, text))
-            return Result(false, text, null)
-        }
-
-        val created = json.optJSONObject("item")?.let { ContentValidator.buildItem(it, world) }
-            ?: return Result(false, "Das passt nicht zusammen.", null)
-        // The goal and the other plot items come from the plot, never from the workbench.
-        // Not cached: a misnamed planned result must not block its recipe for good.
-        if (PlotPlacer.reservedForCrafting(save, created.name)) return Result(false, NO_MATCH, null)
-        world.addItem(created)
-        world.recipes.add(Recipe(world.nextId("c"), inputs.map { it.id }.sorted(), created.id, text))
-
-        applyCraft(save, inputs, created)
-        return Result(true, text, created)
-    }
-
-    /** Repeated known combination: no API call. */
-    private fun replay(save: GameSave, recipe: Recipe, inputs: List<Item>): Result {
-        if (recipe.outputItemId == null) {
-            return Result(false, recipe.text.ifBlank { "Das passt nicht zusammen." }, null)
-        }
-        // Create a fresh result item for a known recipe.
-        val template = save.world.items[recipe.outputItemId]
-            ?: return Result(false, "Das passt nicht zusammen.", null)
-        val created = Item(
-            id = save.world.nextId("i"),
-            name = template.name,
-            description = template.description,
-            icon = template.icon,
+        val turns = listOf(
+            LlmClient.Turn(LlmClient.Turn.ROLE_USER, "Der Spieler verbindet: ${inputs.joinToString(" und ") { "„${it.name}“" }}."),
         )
-        save.world.addItem(created)
-        applyCraft(save, inputs, created)
-        return Result(true, recipe.text.ifBlank { "Vertraute Teile, vertrautes Ergebnis." }, created)
+        val raw = LlmClient.chat(context, system, turns, maxTokens = 512, schema = Schemas.craftRefusal())
+        val text = PlayerText.withoutIds(LlmClient.extractJson(raw).optString("text")).take(200)
+            .ifBlank { context.getString(R.string.craft_impossible) }
+        // Cached as a recipe without result – from now on without an API call.
+        world.recipes.add(Recipe(world.nextId("c"), inputs.map { it.id }.sorted(), null, text))
+        return Result(false, text, null)
     }
 
-    /** Consume the ingredients, put the result into the inventory, write a fact, tell the plot. */
-    private fun applyCraft(save: GameSave, inputs: List<Item>, result: Item) {
-        inputs.forEach { it.holder = Item.HOLDER_CONSUMED }
+    /**
+     * A planned recipe: the needed tool must be carried; inputs that are
+     * tools stay, the others are used up; the result is the bound item if
+     * it already waits hidden, otherwise a new one after the plan.
+     */
+    private fun makePlanned(context: Context, save: GameSave, recipe: PlotRecipe, inputs: List<Item>): Result {
+        val world = save.world
+        val plot = world.plot!!
+        val output = plot.element(recipe.outputId) ?: return Result(false, context.getString(R.string.craft_impossible), null)
+        if (recipe.toolId != null && !PlotEngine.carries(save, recipe.toolId)) {
+            return Result(false, context.getString(R.string.craft_missing_tool), null)
+        }
+        inputs.filter { PlotEngine.roleOf(save, it.id) != ItemRole.TOOL }.forEach { it.holder = Item.HOLDER_CONSUMED }
+        val waiting = plot.bindings[output.id]?.let { world.items[it] }?.takeIf { it.holder == Item.HOLDER_HIDDEN }
+        val result = waiting ?: Item(
+            id = world.nextId("i"),
+            name = output.name.take(40),
+            description = output.description.take(160),
+            icon = IconSpec.derived(output.name),
+        ).also {
+            world.addItem(it)
+            if (output.id !in plot.bindings) plot.bindings[output.id] = it.id
+        }
         result.holder = Item.HOLDER_INVENTORY
-        save.world.addFact("${result.id} gecraftet aus ${inputs.joinToString("+") { it.id }}")
+        val text = context.getString(R.string.craft_planned, inputs[0].name, inputs[1].name, result.name)
+        world.recipes.add(Recipe(world.nextId("c"), inputs.map { it.id }.sorted(), result.id, text))
+        world.addFact("${result.id} gefertigt aus ${inputs.joinToString("+") { it.id }} nach dem roten Faden")
         PlotEngine.observe(save, PlotEngine.Observation.Crafted(result.id))
+        return Result(true, text, result)
     }
-
-    private const val NO_MATCH = "Das passt nicht zusammen."
 }

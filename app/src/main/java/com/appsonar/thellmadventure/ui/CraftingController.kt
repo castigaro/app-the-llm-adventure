@@ -6,10 +6,10 @@ import com.appsonar.thellmadventure.databinding.ViewCraftingOverlayBinding
 import com.appsonar.thellmadventure.world.Item
 
 /**
- * Controls the Minecraft-like crafting grid: three input slots, one
- * result slot and below them the inventory for filling them. Tap a slot,
- * then an item from the inventory; a filled slot is emptied by
- * tapping it again. „Verbinden" is active once two slots are occupied.
+ * Controls the workbench: two input slots, one result slot and below them
+ * the inventory for filling them. Tap a slot, then an item from the
+ * inventory; a filled slot is emptied by tapping it again. „Verbinden" is
+ * active once both slots are occupied.
  */
 class CraftingController(
     private val binding: ViewCraftingOverlayBinding,
@@ -17,9 +17,9 @@ class CraftingController(
     private val onCombine: (List<String>) -> Unit,
 ) {
 
-    private val slots = arrayOfNulls<Item>(3)
+    private val slots = arrayOfNulls<Item>(SLOTS)
     private var selectedSlot = 0
-    private val slotViews = listOf(binding.craftSlot0, binding.craftSlot1, binding.craftSlot2)
+    private val slotViews = listOf(binding.craftSlot0, binding.craftSlot1)
 
     private val invAdapter = InventoryBarAdapter(::placeInSlot)
 
@@ -92,7 +92,7 @@ class CraftingController(
         else slots.indexOfFirst { it == null }
         if (target < 0) return
         slots[target] = item
-        selectedSlot = (target + 1).coerceAtMost(2)
+        selectedSlot = (target + 1).coerceAtMost(SLOTS - 1)
         renderSlots()
         refreshInventory()
         updateCombineState()
@@ -106,7 +106,7 @@ class CraftingController(
         renderSlotNames()
     }
 
-    /** Writes out the inserted items („Handspiegel + Feuerstein + …"). */
+    /** Writes out the inserted items („Handspiegel + …"). */
     private fun renderSlotNames() {
         val text = slotNamesText(slots.toList())
         if (text == null) {
@@ -118,10 +118,13 @@ class CraftingController(
     }
 
     private fun updateCombineState() {
-        binding.craftCombine.isEnabled = slots.count { it != null } >= 2
+        binding.craftCombine.isEnabled = slots.all { it != null }
     }
 
     companion object {
+        /** The workbench joins exactly two items. */
+        const val SLOTS = 2
+
         /**
          * Builds the name line of the slots: occupied ones joined with „ + ", an
          * appended „ + …" while a slot is still free; null for an empty bench.

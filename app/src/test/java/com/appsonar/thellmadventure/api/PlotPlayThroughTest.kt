@@ -168,14 +168,13 @@ class PlotPlayThroughTest {
         val towerDoor = workshop.doors.single { it.wall == Wall.O }
         assertTrue(towerDoor.locked)
 
-        // Oil into the lantern (the planned recipe), then the filled lantern on the fire.
+        // Oil into the lantern: a planned recipe, made by the engine without asking the AI.
         val lantern = world.items[plot.bindings["G2"]]!!
-        server.enqueue(answer(JSONObject().apply {
-            put("ergebnis", "neu"); put("text", "Das Öl füllt die Laterne.")
-            put("item", JSONObject().put("name", "Gefüllte Laterne").put("beschreibung", "Bereit.").put("icon", icon()))
-        }))
+        val requests = server.requestCount
         val filled = CraftApi.craft(context, save, listOf(lantern.id, oil.id)).newItem!!
-        server.takeRequest()
+        assertEquals(requests, server.requestCount)
+        assertEquals(filled.id, plot.bindings["G5"])
+        assertEquals("the recipe's tool stays", Item.HOLDER_INVENTORY, flint.holder)
         server.enqueue(answer(JSONObject().put("text", "Das Feuer lodert auf.").put("erfolg", true).put("effekte", JSONArray())))
         val fire = workshop.props.single { it.id == plot.bindings["X1"] }
         val lit = MutationApi.interact(context, save, workshop.id, fire, filled)

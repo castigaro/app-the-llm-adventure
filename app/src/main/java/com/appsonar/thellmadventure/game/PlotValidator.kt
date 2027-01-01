@@ -2,8 +2,11 @@ package com.appsonar.thellmadventure.game
 
 import com.appsonar.thellmadventure.world.Block
 import com.appsonar.thellmadventure.world.ElementKind
+import com.appsonar.thellmadventure.world.ItemRole
 import com.appsonar.thellmadventure.world.Plot
+import com.appsonar.thellmadventure.world.PlotRecipe
 import com.appsonar.thellmadventure.world.Reward
+import com.appsonar.thellmadventure.world.Way
 
 /**
  * Proves a plot solvable before the run begins – as a graph check, without
@@ -17,6 +20,13 @@ import com.appsonar.thellmadventure.world.Reward
  * a lock content or the start. Stage i may use the start, free elements,
  * rewards of the stages before it, hints up to it and whatever locks and
  * recipes open up from there.
+ *
+ * Consumption: a recipe uses up its inputs unless they are tools, and it
+ * must use up at least one. Checked per way: an item that a way crafts away
+ * cannot serve a later stage that needs it on every way, nor the opener of
+ * a lock such a stage needs on every way (a secret's lock counts when the
+ * stage leaves no way around the loss). Steps stay done once done, so a step done for sure
+ * earlier or on that same way, and owning the item, never count as a need.
  */
 object PlotValidator {
 
@@ -32,6 +42,7 @@ object PlotValidator {
         val errors = mutableListOf<String>()
         checkIntegrity(plot, errors)
         checkSolvability(plot, errors)
+        checkConsumption(plot, errors)
         return errors.distinct()
     }
 
@@ -222,6 +233,83 @@ object PlotValidator {
             }
         }
         return reached
+    }
+
+    // ---- Consumption ----------------------------------------------------------
+
+    private fun checkConsumption(plot: Plot, errors: MutableList<String>) {
+        fun usedUp(recipe: PlotRecipe) = recipe.inputs.filter { plot.element(it)?.role != ItemRole.TOOL }
+        fun crafts(way: Way) = way.blocks.filterIsInstance<Block.Craft>().mapNotNull { plot.recipe(it.recipeId) }
+
+        plot.recipes.filter { it.inputs.size == 2 && usedUp(it).isEmpty() }.forEach {
+            errors.add("Rezept ${it.id} verbraucht nichts: mindestens eine Zutat darf kein Werkzeug sein")
+        }
+
+        // The blocks done for sure before each stage (every way of an earlier stage has them).
+        val doneBefore = mutableListOf<Set<String>>()
+        var done = emptySet<String>()
+        plot.stages.forEach { stage ->
+            doneBefore.add(done)
+            if (stage.ways.isNotEmpty()) done = done + stage.ways.map { way -> way.blocks.map { it.key }.toSet() }.reduce { a, b -> a intersect b }
+        }
+
+        fun needs(block: Block, item: String, doneKeys: Set<String>): Boolean {
+            if (block.key in doneKeys) return false
+            return when (block) {
+                is Block.Use -> block.itemId == item
+                is Block.Craft -> plot.recipe(block.recipeId)?.let { item in it.inputs || it.toolId == item } == true
+                else -> false
+            }
+        }
+        val openedByReward = plot.stages.flatMap { it.rewards }.filterIsInstance<Reward.OpenLock>().map { it.targetId }.toSet()
+        fun refersTo(way: Way, lock: com.appsonar.thellmadventure.world.Lock) =
+            way.blocks.any { block -> refsOf(plot, block).any { it == lock.id || it in lock.content } }
+        // A lock no stage refers to is a secret.
+        fun isSecret(lock: com.appsonar.thellmadventure.world.Lock) = plot.stages.none { stage -> stage.ways.any { refersTo(it, lock) } }
+
+        plot.stages.forEachIndexed { index, stage ->
+            val several = stage.ways.size > 1
+            stage.ways.forEachIndexed { wayIndex, way ->
+                val gone = crafts(way).flatMap(::usedUp)
+                gone.groupBy { it }.filterValues { it.size > 1 }.keys.forEach { id ->
+                    errors.add("Etappe ${index + 1}: „${plot.label(id)}“ kann nur einmal verbraucht werden")
+                }
+                // What the player did on this way counts as done, whatever later stages need again.
+                val wayKeys = way.blocks.map { it.key }.toSet()
+                val where = "Etappe ${index + 1}" + if (several) " (Weg ${wayIndex + 1})" else ""
+                gone.distinct().forEach { item ->
+                    for (later in index + 1 until plot.stages.size) {
+                        val ways = plot.stages[later].ways
+                        if (ways.isNotEmpty() && ways.all { w -> w.blocks.any { needs(it, item, doneBefore[later] + wayKeys) } }) {
+                            errors.add("„${plot.label(item)}“ wird in $where verbraucht, Etappe ${later + 1} braucht es danach noch")
+                        }
+                    }
+                    plot.locks.filter { it.id !in openedByReward }.forEach { lock ->
+                        val broken = if (isSecret(lock)) {
+                            // A secret counts when every way of this stage uses the item up.
+                            stage.ways.all { w -> item in crafts(w).flatMap(::usedUp) } &&
+                                lock.opener.any { needs(it, item, done + wayKeys) }
+                        } else {
+                            // Like a stage need: a later stage that needs the lock on every way.
+                            (index + 1 until plot.stages.size).any { later ->
+                                val ways = plot.stages[later].ways
+                                ways.isNotEmpty() && ways.all { refersTo(it, lock) } &&
+                                    lock.opener.any { needs(it, item, doneBefore[later] + wayKeys) }
+                            }
+                        }
+                        if (broken) {
+                            errors.add("Schloss „${lock.name.ifBlank { lock.id }}“ braucht „${plot.label(item)}“, das in $where verbraucht wird")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** The plan ids a block refers to; crafting refers to the recipe's inputs, tool and result. */
+    private fun refsOf(plot: Plot, block: Block): List<String> = when (block) {
+        is Block.Craft -> plot.recipe(block.recipeId)?.let { it.inputs + listOfNotNull(it.toolId, it.outputId) }.orEmpty()
+        else -> block.refs()
     }
 
     private fun satisfiable(plot: Plot, block: Block, reached: Set<String>): Boolean = missingFor(plot, block, reached).isEmpty()

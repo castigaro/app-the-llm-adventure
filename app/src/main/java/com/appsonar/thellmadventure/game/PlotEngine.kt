@@ -7,10 +7,12 @@ import com.appsonar.thellmadventure.world.Finale
 import com.appsonar.thellmadventure.world.Hint
 import com.appsonar.thellmadventure.world.IconSpec
 import com.appsonar.thellmadventure.world.Item
+import com.appsonar.thellmadventure.world.ItemRole
 import com.appsonar.thellmadventure.world.Lock
 import com.appsonar.thellmadventure.world.Plot
 import com.appsonar.thellmadventure.world.PlotElement
 import com.appsonar.thellmadventure.world.PlotNotice
+import com.appsonar.thellmadventure.world.PlotRecipe
 import com.appsonar.thellmadventure.world.Reward
 import com.appsonar.thellmadventure.world.Stage
 import com.appsonar.thellmadventure.world.WorldState
@@ -271,6 +273,29 @@ object PlotEngine {
         return (stageBlocks + openerBlocks).filterIsInstance<Block.Use>()
             .filter { it.key !in plot.progress.fulfilled }
             .firstOrNull { matchesItem(world, plot, it.itemId, itemId) && matchesTarget(world, plot, it.targetId, propId) }
+    }
+
+    /** The planned recipe whose two inputs items [first] and [second] are, in any order; null if unplanned. */
+    fun plannedRecipe(save: GameSave, first: String, second: String): PlotRecipe? {
+        val plot = save.world.plot ?: return null
+        val world = save.world
+        return plot.recipes.firstOrNull { recipe ->
+            val (a, b) = recipe.inputs.takeIf { it.size == 2 } ?: return@firstOrNull false
+            (matchesItem(world, plot, a, first) && matchesItem(world, plot, b, second)) ||
+                (matchesItem(world, plot, a, second) && matchesItem(world, plot, b, first))
+        }
+    }
+
+    /** true if the player carries something that realises item element [elementId]. */
+    fun carries(save: GameSave, elementId: String): Boolean {
+        val plot = save.world.plot ?: return false
+        return save.world.inventory().any { matchesItem(save.world, plot, elementId, it.id) }
+    }
+
+    /** The plot role of world item [itemId] through its binding; null for things outside the plot. */
+    fun roleOf(save: GameSave, itemId: String): ItemRole? {
+        val plot = save.world.plot ?: return null
+        return plot.elements.firstOrNull { it.kind == ElementKind.ITEM && plot.bindings[it.id] == itemId }?.role
     }
 
     /**

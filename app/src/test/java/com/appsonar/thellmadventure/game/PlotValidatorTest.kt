@@ -1,8 +1,11 @@
 package com.appsonar.thellmadventure.game
 
 import com.appsonar.thellmadventure.world.Block
+import com.appsonar.thellmadventure.world.ElementKind
+import com.appsonar.thellmadventure.world.ItemRole
 import com.appsonar.thellmadventure.world.Hint
 import com.appsonar.thellmadventure.world.Lock
+import com.appsonar.thellmadventure.world.LockKind
 import com.appsonar.thellmadventure.world.Plot
 import com.appsonar.thellmadventure.world.PlotElement
 import com.appsonar.thellmadventure.world.PlotFixtures
@@ -154,6 +157,99 @@ class PlotValidatorTest {
         stages[0] = Stage(first.id, first.title, first.goal, first.ways, first.rewards, listOf(Hint("W1", "O1")))
 
         assertRejected(variant(stages = stages), "Hinweisquelle O1 ist keine Figur")
+    }
+
+    // ---- Consumption ----------------------------------------------------------
+
+    private fun withLastStageUsingTheLantern(role: ItemRole): Plot {
+        val elements = base.elements.map { if (it.id == "G2") PlotElement("G2", it.kind, it.name, it.description, role) else it }
+        val stages = base.stages.toMutableList()
+        stages[3] = stages[3].withWays(listOf(Block.Use("G2", "X1")))
+        return Plot(elements, base.locks, base.recipes, stages, base.secrets, base.finale, base.start)
+    }
+
+    @Test
+    fun `an item used up before a later stage needs it is rejected`() {
+        assertRejected(
+            withLastStageUsingTheLantern(ItemRole.INGREDIENT),
+            "„Leere Laterne“ wird in Etappe 3 verbraucht, Etappe 4 braucht es danach noch",
+        )
+    }
+
+    @Test
+    fun `a tool is never used up`() {
+        assertEquals(emptyList<String>(), PlotValidator.validate(withLastStageUsingTheLantern(ItemRole.TOOL)))
+    }
+
+    @Test
+    fun `one way cannot use the same item up twice`() {
+        val elements = base.elements + PlotElement("G7", ElementKind.ITEM, "Laternenkranz", "…", ItemRole.JUNK)
+        val recipes = base.recipes + PlotRecipe("R2", listOf("G2", "G6"), null, "G7")
+        val stages = base.stages.toMutableList()
+        stages[2] = stages[2].withWays(listOf(Block.Craft("R1"), Block.Craft("R2"), Block.Use("G5", "X1")))
+
+        assertRejected(variant(elements = elements, recipes = recipes, stages = stages), "„Leere Laterne“ kann nur einmal verbraucht werden")
+    }
+
+    @Test
+    fun `a way that uses an item up is checked on its own`() {
+        // Stage 3: way 1 crafts the lantern away, way 2 does without; stage 4 needs the lantern.
+        val stages = base.stages.toMutableList()
+        stages[2] = stages[2].withWays(listOf(Block.Craft("R1"), Block.Use("G5", "X1")), listOf(Block.Use("G6", "X1")))
+        stages[3] = stages[3].withWays(listOf(Block.Use("G2", "X1")))
+
+        assertRejected(variant(stages = stages), "„Leere Laterne“ wird in Etappe 3 (Weg 1) verbraucht, Etappe 4 braucht es danach noch")
+    }
+
+    @Test
+    fun `a lock opener needed later cannot rely on an item used up before`() {
+        // The tower door opens with the lantern instead of by a reward – but stage 3 uses the lantern up.
+        val stages = base.stages.toMutableList()
+        stages[2] = Stage("S3", "Licht im Turm", "…", stages[2].ways, emptyList(), emptyList())
+        val locks = listOf(Lock("L1", LockKind.DOOR, "Tür des Leuchtturms", listOf(Block.Use("G2", "L1")), listOf("G1")), base.locks[1])
+
+        assertRejected(variant(locks = locks, stages = stages), "Schloss „Tür des Leuchtturms“ braucht „Leere Laterne“, das in Etappe 3 verbraucht wird")
+    }
+
+    /** The bottle opens with the lantern, which stage 3 uses up. */
+    private val bottleOpenedByLantern = listOf(base.locks[0], Lock("L2", LockKind.CONTAINER, "Versiegelte Flasche", listOf(Block.Use("G2", "L2")), listOf("W2")))
+
+    @Test
+    fun `a lock needed later on only one way is no dead end`() {
+        val stages = base.stages.toMutableList()
+        stages[3] = stages[3].withWays(listOf(Block.Learn("W2")), listOf(Block.Use("G6", "X1")))
+
+        val errors = PlotValidator.validate(variant(locks = bottleOpenedByLantern, stages = stages))
+
+        assertTrue(errors.toString(), errors.none { "Versiegelte Flasche" in it })
+    }
+
+    @Test
+    fun `a lock mentioned early but needed later on every way is checked at that later stage`() {
+        val stages = base.stages.toMutableList()
+        stages[0] = stages[0].withWays(listOf(Block.Own("G2")), listOf(Block.Learn("W2")))
+        stages[3] = stages[3].withWays(listOf(Block.Learn("W2")))
+
+        assertRejected(
+            variant(locks = bottleOpenedByLantern, stages = stages),
+            "Schloss „Versiegelte Flasche“ braucht „Leere Laterne“, das in Etappe 3 verbraucht wird",
+        )
+    }
+
+    @Test
+    fun `a secret cannot rely on an item every way uses up`() {
+        val locks = listOf(base.locks[0], Lock("L2", LockKind.CONTAINER, "Versiegelte Flasche", listOf(Block.Use("G3", "L2")), listOf("W2")))
+
+        assertRejected(variant(locks = locks), "Schloss „Versiegelte Flasche“ braucht „Lampenöl“, das in Etappe 3 verbraucht wird")
+    }
+
+    @Test
+    fun `a recipe must use something up`() {
+        val elements = base.elements.map {
+            if (it.id == "G2" || it.id == "G3") PlotElement(it.id, it.kind, it.name, it.description, ItemRole.TOOL) else it
+        }
+
+        assertRejected(variant(elements = elements), "Rezept R1 verbraucht nichts")
     }
 
     @Test

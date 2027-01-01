@@ -290,10 +290,8 @@ object Schemas {
         "effekte" to arr(str()),
     )
 
-    /** Verdict on a crafting combination. */
-    fun craft(): JSONObject = obj(
-        "ergebnis" to enumStr(listOf("neu", "unmoeglich")),
+    /** Why an unplanned combination does not fit – one sentence, nothing else. */
+    fun craftRefusal(): JSONObject = obj(
         "text" to str(),
-        "item" to nullable(item()),
     )
 }

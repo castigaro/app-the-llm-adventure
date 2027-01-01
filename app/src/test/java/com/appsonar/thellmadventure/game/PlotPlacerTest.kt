@@ -245,15 +245,6 @@ class PlotPlacerTest {
     }
 
     @Test
-    fun `the workbench may make a planned result but nothing that passes for another plot item`() {
-        val scene = scene()
-        assertFalse(PlotPlacer.reservedForCrafting(scene.save, "Gefüllte Laterne"))
-        assertTrue(PlotPlacer.reservedForCrafting(scene.save, "Leuchtstein"))
-        assertTrue(PlotPlacer.reservedForCrafting(scene.save, "Leuchtstein II"))
-        assertFalse(PlotPlacer.reservedForCrafting(scene.save, "Kiesel"))
-    }
-
-    @Test
     fun `nothing is scheduled without a plot`() {
         val save = GameSave(name = "Alt", world = WorldState())
         assertTrue(PlotPlacer.nextBindings(save, PlotPlacer.PlaceKind.ROOM).isEmpty())
