@@ -2,6 +2,7 @@ package com.appsonar.thellmadventure.gen
 
 import com.appsonar.thellmadventure.data.enumOrNull
 import com.appsonar.thellmadventure.game.Pathfinder
+import com.appsonar.thellmadventure.game.PlotNames
 import com.appsonar.thellmadventure.world.BodyShape
 import com.appsonar.thellmadventure.world.Building
 import com.appsonar.thellmadventure.world.BuildingStyle
@@ -54,6 +55,8 @@ object ContentValidator {
      * [origin] (room of origin + door passed through) enforces the back door.
      * [outsideId]/[outsideLabel] instead enforce a back door to the
      * outside (south wall) – for building interiors of the outdoor map.
+     * [tags] say which plot elements this room may realise; doors and
+     * containers are locked only as plot locks.
      */
     fun buildRoom(
         json: JSONObject,
@@ -61,6 +64,7 @@ object ContentValidator {
         origin: Pair<Room, Door>? = null,
         outsideId: String? = null,
         outsideLabel: String = "Nach draußen",
+        tags: PlanTags = PlanTags(),
     ): Room {
         val w = json.optInt("breite", Limits.MIN_ROOM_W).coerceIn(Limits.MIN_ROOM_W, Limits.MAX_ROOM_W)
         val h = json.optInt("hoehe", Limits.MIN_ROOM_H).coerceIn(Limits.MIN_ROOM_H, Limits.MAX_ROOM_H)
@@ -71,8 +75,10 @@ object ContentValidator {
             h = h,
             palette = enumOrNull<Palette>(json.optString("palette")) ?: Palette.STAHL,
         )
+        tags.claim(json.optString("planId"), room.name, Slot.PLACE, room.id)
 
-        // Doors: clamp, deduplicate, cap
+        // Doors: clamp, deduplicate, cap; their plan tags are claimed once the back door is fixed.
+        val doorTags = HashMap<Door, String>()
         json.optJSONArray("tueren")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val t = arr.optJSONObject(i) ?: continue
@@ -81,16 +87,15 @@ object ContentValidator {
                 val maxPos = if (wall == Wall.N || wall == Wall.S) w - 1 else h - 1
                 val pos = t.optInt("pos", maxPos / 2).coerceIn(0, maxPos)
                 if (room.doors.any { it.wall == wall && it.pos == pos }) continue
-                room.doors.add(
-                    Door(
-                        wall = wall,
-                        pos = pos,
-                        targetRoomId = null,
-                        locked = t.optBoolean("verschlossen", false),
-                        lockHint = t.optString("hinweis").takeIf { it.isNotBlank() && it != "null" }?.take(120),
-                        label = t.optString("name").ifBlank { "Tür" }.take(24),
-                    )
+                val door = Door(
+                    wall = wall,
+                    pos = pos,
+                    targetRoomId = null,
+                    lockHint = t.optString("hinweis").takeIf { it.isNotBlank() && it != "null" }?.take(120),
+                    label = t.optString("name").ifBlank { "Tür" }.take(24),
                 )
+                room.doors.add(door)
+                doorTags[door] = t.optString("planId")
             }
         }
 
@@ -121,6 +126,13 @@ object ContentValidator {
         if (room.doors.isEmpty()) {
             room.doors.add(Door(Wall.N, w / 2, targetRoomId = null, label = "Tür"))
         }
+        // Only a plot lock stays locked, and never the way back.
+        room.doors.forEach { door ->
+            val isBack = back != null && door.wall == back.first && door.targetRoomId == back.second
+            door.locked = !isBack && door.targetRoomId == null &&
+                tags.claim(doorTags[door], door.label, Slot.ENTRANCE_LOCK, world.doorKey(room.id, door)) != null
+            if (!door.locked) door.lockHint = null
+        }
 
         val doorTiles = room.doors.map { it.tile(room.w, room.h) }.toSet()
 
@@ -143,16 +155,7 @@ object ContentValidator {
                     colorSlot = p.optInt("farbe", 0).coerceIn(0, SLOT_COLORS.size - 1),
                     blocksTile = p.optBoolean("blockiert", true),
                 )
-                p.optJSONObject("zustaende")?.let { z ->
-                    z.keys().forEach { key ->
-                        if (key in PROP_STATES && z.optBoolean(key, false)) prop.states[key] = true
-                    }
-                }
-                ResponseReader.item(p.opt("enthaeltItem"), world)?.let { item ->
-                    item.holder = Item.holderProp(prop.id)
-                    prop.itemId = item.id
-                    world.addItem(item)
-                }
+                fillProp(prop, p, world, tags)
                 room.props.add(prop)
             }
         }
@@ -162,7 +165,7 @@ object ContentValidator {
             for (i in 0 until arr.length()) {
                 if (room.npcIds.size >= Limits.MAX_NPCS) break
                 val f = arr.optJSONObject(i) ?: continue
-                val name = f.optString("name").ifBlank { "Fremde" }.take(30)
+                val name = figureName(f, world, tags) ?: continue
                 var tx = f.optInt("tx", w / 2).coerceIn(0, w - 1)
                 var ty = f.optInt("ty", h / 2).coerceIn(0, h - 1)
                 // Do not stand on doors or blocking props
@@ -171,16 +174,7 @@ object ContentValidator {
                     tx = free.first
                     ty = free.second
                 }
-                val npc = Npc(
-                    id = world.nextId("n"),
-                    name = name,
-                    roomId = room.id,
-                    tx = tx,
-                    ty = ty,
-                    look = buildLook(f.optJSONObject("aussehen")),
-                    characterCard = f.optString("charakterkarte").take(400),
-                    role = f.optString("rolle").ifBlank { "Bewohner" }.take(40),
-                )
+                val npc = buildNpc(f, name, room.id, tx, ty, world, tags)
                 world.addNpc(npc)
                 room.npcIds.add(npc.id)
             }
@@ -233,7 +227,7 @@ object ContentValidator {
      * clamp the terrain, repair seams to neighbors deterministically
      * (playability never depends on the AI) and ensure connectivity.
      */
-    fun buildParcel(json: JSONObject, world: WorldState, gx: Int, gy: Int): Parcel {
+    fun buildParcel(json: JSONObject, world: WorldState, gx: Int, gy: Int, tags: PlanTags = PlanTags()): Parcel {
         val outdoor = world.outdoor
             ?: throw ValidationException("Keine Außenkarte im Weltzustand")
         if (outdoor.parcelAt(gx, gy) != null) {
@@ -247,6 +241,7 @@ object ContentValidator {
             name = json.optString("name").ifBlank { "Unbenanntes Gebiet" }.take(40),
             palette = enumOrNull<Palette>(json.optString("palette")) ?: Palette.MOOS,
         )
+        tags.claim(json.optString("planId"), parcel.name, Slot.PLACE, parcel.id)
         // Register early: seam repair and the connectivity check query the
         // map (outdoor.terrainAt/walkable) – for that the parcel must be in it.
         // From here on nothing throws; the parcel is never left half built.
@@ -288,7 +283,6 @@ object ContentValidator {
                     h = bh,
                     style = enumOrNull<BuildingStyle>(b.optString("stil")) ?: BuildingStyle.HAUS,
                     colorSlot = b.optInt("farbe", 6).coerceIn(0, SLOT_COLORS.size - 1),
-                    locked = b.optBoolean("verschlossen", false),
                     lockHint = b.optString("hinweis").takeIf { it.isNotBlank() && it != "null" }?.take(120),
                 )
                 // Overlap with already placed buildings (incl. door tiles)?
@@ -298,6 +292,9 @@ object ContentValidator {
                     }
                 } || doorTiles.any { created.covers(it.first, it.second) }
                 if (occupied) continue
+                // Only a plot lock stays locked.
+                created.locked = tags.claim(b.optString("planId"), created.name, Slot.ENTRANCE_LOCK, created.id) != null
+                if (!created.locked) created.lockHint = null
                 // Clear the entrance tile if the terrain blocks there.
                 val dt = created.doorTile()
                 if (outdoor.terrainAt(dt.first, dt.second)?.walkable != true) {
@@ -332,16 +329,7 @@ object ContentValidator {
                     colorSlot = p.optInt("farbe", 0).coerceIn(0, SLOT_COLORS.size - 1),
                     blocksTile = p.optBoolean("blockiert", true),
                 )
-                p.optJSONObject("zustaende")?.let { z ->
-                    z.keys().forEach { key ->
-                        if (key in PROP_STATES && z.optBoolean(key, false)) prop.states[key] = true
-                    }
-                }
-                ResponseReader.item(p.opt("enthaeltItem"), world)?.let { item ->
-                    item.holder = Item.holderProp(prop.id)
-                    prop.itemId = item.id
-                    world.addItem(item)
-                }
+                fillProp(prop, p, world, tags)
                 parcel.props.add(prop)
             }
         }
@@ -351,7 +339,7 @@ object ContentValidator {
             for (i in 0 until arr.length()) {
                 if (parcel.npcIds.size >= Limits.MAX_NPCS_PARCEL) break
                 val f = arr.optJSONObject(i) ?: continue
-                val name = f.optString("name").ifBlank { "Fremde" }.take(30)
+                val name = figureName(f, world, tags) ?: continue
                 var tx = parcel.originTx() + f.optInt("tx", g / 2).coerceIn(0, g - 1)
                 var ty = parcel.originTy() + f.optInt("ty", g / 2).coerceIn(0, g - 1)
                 if (!tileFreeForNpc(parcel, outdoor, tx, ty, doorTiles)) {
@@ -359,16 +347,7 @@ object ContentValidator {
                     tx = free.first
                     ty = free.second
                 }
-                val npc = Npc(
-                    id = world.nextId("n"),
-                    name = name,
-                    roomId = parcel.id,
-                    tx = tx,
-                    ty = ty,
-                    look = buildLook(f.optJSONObject("aussehen")),
-                    characterCard = f.optString("charakterkarte").take(400),
-                    role = f.optString("rolle").ifBlank { "Bewohner" }.take(40),
-                )
+                val npc = buildNpc(f, name, parcel.id, tx, ty, world, tags)
                 world.addNpc(npc)
                 parcel.npcIds.add(npc.id)
             }
@@ -582,6 +561,93 @@ object ContentValidator {
 
     /** Minimum width of a seam gate in tiles. */
     private const val GATE_WIDTH = 3
+
+    // ---- Props, figures and plot tags --------------------------------------------
+
+    /**
+     * States, contents and plot tags of a new prop. A container tagged as a
+     * plot lock is locked and empty – the engine puts its content in; every
+     * other prop is open, whatever the AI said.
+     */
+    private fun fillProp(prop: Prop, json: JSONObject, world: WorldState, tags: PlanTags) {
+        json.optJSONObject("zustaende")?.let { z ->
+            z.keys().forEach { key ->
+                if (key in PROP_STATES && key != LOCKED && z.optBoolean(key, false)) prop.states[key] = true
+            }
+        }
+        val tag = json.optString("planId")
+        if (tags.claim(tag, prop.name, Slot.CONTAINER_LOCK, prop.id) != null) {
+            prop.states[LOCKED] = true
+            return
+        }
+        tags.claim(tag, prop.name, Slot.OBJECT, prop.id)
+        val itemJson = json.opt("enthaeltItem")
+        val item = ResponseReader.item(itemJson, world) ?: return
+        val planId = tags.claim((itemJson as? JSONObject)?.optString("planId"), item.name, Slot.ITEM, item.id)
+        if (planId != null) {
+            item.name = tags.placement(planId)?.name?.take(40) ?: item.name
+        } else if (!nameFree(world.items.values.map { it.name }, item.name, tags)) {
+            return
+        }
+        item.holder = Item.holderProp(prop.id)
+        prop.itemId = item.id
+        world.addItem(item)
+    }
+
+    /** The name of a new figure, or null if a filler would repeat a name or take a plot name. */
+    private fun figureName(json: JSONObject, world: WorldState, tags: PlanTags): String? {
+        val name = json.optString("name").ifBlank { "Fremde" }.take(30)
+        val tag = json.optString("planId").trim().uppercase()
+        val requested = tags.placements.any {
+            it.slot == Slot.FIGURE && it.planId !in tags.placed &&
+                (it.planId == tag || PlotNames.normalize(it.name) == PlotNames.normalize(name))
+        }
+        if (requested) return name
+        return name.takeIf { nameFree(world.npcs.values.map { it.name }, it, tags) }
+    }
+
+    private fun buildNpc(
+        json: JSONObject,
+        name: String,
+        placeId: String,
+        tx: Int,
+        ty: Int,
+        world: WorldState,
+        tags: PlanTags,
+    ): Npc {
+        val id = world.nextId("n")
+        val planName = tags.claim(json.optString("planId"), name, Slot.FIGURE, id)?.let { tags.placement(it)?.name }
+        val role = json.optString("rolle").ifBlank { "Bewohner" }.take(40)
+        val finalName = (planName ?: name).take(30)
+        return Npc(
+            id = id,
+            name = finalName,
+            roomId = placeId,
+            tx = tx,
+            ty = ty,
+            look = buildLook(json.optJSONObject("aussehen")),
+            characterCard = characterCard(json.optString("charakterkarte"), finalName, role),
+            role = role,
+        )
+    }
+
+    /** A filler may neither repeat a name that [existing] already has nor take a reserved plot name. */
+    fun nameFree(existing: Collection<String>, name: String, tags: PlanTags): Boolean {
+        if (tags.isReserved(name)) return false
+        val wanted = PlotNames.normalize(name)
+        return existing.none { PlotNames.normalize(it) == wanted }
+    }
+
+    /** The AI's character card, or a plain fallback if it is too short or only an id. */
+    fun characterCard(card: String, name: String, role: String): String {
+        val text = card.trim()
+        if (text.length >= MIN_CARD_LENGTH && !ID_ONLY.matches(text.trimEnd('.'))) return text.take(400)
+        return "$name, $role. Wortkarg, aber freundlich; erzählt nur, was zu dieser Welt und ihrer Geschichte passt."
+    }
+
+    private const val LOCKED = "verschlossen"
+    private const val MIN_CARD_LENGTH = 20
+    private val ID_ONLY = Regex("""[A-Za-z]{1,2}\d{1,4}""")
 
     // ---- Items, looks, melodies -----------------------------------------------
 

@@ -49,8 +49,9 @@ class WorldState {
         return "$prefix$next"
     }
 
-    /** Appends a fact and returns it including the assigned ID. */
+    /** Appends a fact and returns it including the assigned ID; an exact repeat returns the old one. */
     fun addFact(text: String): String {
+        facts.firstOrNull { it.substringAfter(' ') == text }?.let { return it }
         val fact = "${nextId("f")} $text"
         facts.add(fact)
         return fact
@@ -93,6 +94,24 @@ class WorldState {
 
     /** Number of all places (interiors + parcels) – basis for goal pacing. */
     fun placeCount(): Int = rooms.size + (outdoor?.parcels?.size ?: 0)
+
+    /** World id of a door: doors have no id of their own, so room, wall and position name it. */
+    fun doorKey(roomId: String, door: Door): String = "$roomId.${door.wall.name}.${door.pos}"
+
+    /** The room and door behind a [doorKey], or null. */
+    fun door(key: String): Pair<Room, Door>? {
+        val parts = key.split('.')
+        if (parts.size != 3) return null
+        val room = rooms[parts[0]] ?: return null
+        val pos = parts[2].toIntOrNull() ?: return null
+        val door = room.doors.firstOrNull { it.wall.name == parts[1] && it.pos == pos } ?: return null
+        return room to door
+    }
+
+    /** true if [id] names anything in this world: item, figure, prop, building, door, room or parcel. */
+    fun exists(id: String): Boolean =
+        id in items || id in npcs || id in rooms || outdoor?.parcels?.containsKey(id) == true ||
+            outdoor?.buildings?.containsKey(id) == true || allProps().any { it.id == id } || door(id) != null
 
     /** The prop that holds an item (or null). */
     fun propHolding(itemId: String): Prop? {

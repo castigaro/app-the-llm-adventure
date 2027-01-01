@@ -4,7 +4,6 @@ import com.appsonar.thellmadventure.world.DemoWorld
 import com.appsonar.thellmadventure.world.IconSpec
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Skill
-import com.appsonar.thellmadventure.world.Wall
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -66,31 +65,15 @@ class GameEngineTest {
     }
 
     @Test
-    fun `UnlockDoor unlocks exactly the one door`() {
+    fun `an exact repeat of a fact is kept once`() {
         val save = DemoWorld.newSave("Test")
-        val room = save.world.rooms.values.first()
-        room.doors.add(
-            com.appsonar.thellmadventure.world.Door(
-                Wall.W, 2, locked = true, lockHint = "Klemmt.", label = "Luke",
-            )
-        )
-        val closed = room.doors.first { it.locked }
+        val first = save.world.addFact("Die Glocke schweigt")
+        val count = save.world.facts.size
 
-        GameEngine.apply(save, listOf(Effect.UnlockDoor(room.id, closed.wall, closed.pos)))
-        assertFalse(closed.locked)
-
-        // A second unlock has no effect (no duplicate fact)
-        val facts = save.world.facts.size
-        GameEngine.apply(save, listOf(Effect.UnlockDoor(room.id, closed.wall, closed.pos)))
-        assertEquals(facts, save.world.facts.size)
-    }
-
-    @Test
-    fun `UnlockDoor ignores unknown doors`() {
-        val save = DemoWorld.newSave("Test")
-        val facts = save.world.facts.size
-        GameEngine.apply(save, listOf(Effect.UnlockDoor("r99", Wall.N, 0)))
-        assertEquals(facts, save.world.facts.size)
+        assertEquals(first, save.world.addFact("Die Glocke schweigt"))
+        assertEquals(count, save.world.facts.size)
+        save.world.addFact("Die Glocke läutet")
+        assertEquals(count + 1, save.world.facts.size)
     }
 
     @Test

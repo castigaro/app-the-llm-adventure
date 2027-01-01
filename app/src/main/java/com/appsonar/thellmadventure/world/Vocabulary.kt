@@ -139,8 +139,6 @@ val SLOT_COLORS = intArrayOf(
 object Limits {
     /** Soft cap across parcels AND interiors (growth hint, not a stop). */
     const val MAX_PLACES = 24
-    /** The goal object may be hidden only once at least this many places exist. */
-    const val GOAL_MIN_PLACES = 6
     const val MIN_ROOM_W = 6
     const val MAX_ROOM_W = 16
     const val MIN_ROOM_H = 4

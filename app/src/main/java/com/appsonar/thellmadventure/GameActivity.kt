@@ -237,10 +237,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         rememberPlayerTile()
         val target = door.targetRoomId
         when {
-            door.locked -> {
-                Sfx.play(this, Sfx.LOCKED)
-                comment(door.lockHint ?: getString(R.string.door_locked))
-            }
+            door.locked -> tryLock(save.world.doorKey(save.roomId, door), door.lockHint ?: getString(R.string.door_locked))
             target == null -> generateRoom(door)
             target.startsWith(RoomGenApi.WORLD_PREFIX) -> {
                 // Door to the outside: step onto the map in front of the building door.
@@ -266,10 +263,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         rememberPlayerTile()
         val target = building.targetRoomId
         when {
-            building.locked -> {
-                Sfx.play(this, Sfx.LOCKED)
-                comment(building.lockHint ?: getString(R.string.building_locked))
-            }
+            building.locked -> tryLock(building.id, building.lockHint ?: getString(R.string.building_locked))
             target == null -> generateInterior(building)
             else -> {
                 val targetRoom = save.world.room(target) ?: return
@@ -404,9 +398,13 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         rememberPlayerTile()
         val active = activeItemId?.let { save.world.items[it] }
 
-        // 1) "Use [item] with [prop]" → AI referee
+        // 1) "Use [item] with [prop]": a plot lock is the engine's business, anything else the AI's
         if (active != null && active.holder == Item.HOLDER_INVENTORY) {
-            runMutation(prop, active)
+            if (prop.states["verschlossen"] == true && PlotEngine.lockAt(save, prop.id) != null) {
+                tryLock(prop.id, getString(R.string.prop_locked, prop.name))
+            } else {
+                runMutation(prop, active)
+            }
             return
         }
         // 2) Item lying in the open → pick it up (disappears from the room)
@@ -449,6 +447,25 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
                 comment(getString(R.string.use_nothing_happens))
             }
         }
+    }
+
+    /**
+     * A locked door, building or container: with an active item the plot
+     * engine tries it as the opener; otherwise only the [hint] is shown.
+     */
+    private fun tryLock(worldId: String, hint: String) {
+        val active = activeItemId?.let { save.world.items[it] }?.takeIf { it.holder == Item.HOLDER_INVENTORY }
+        val result = active?.let { PlotEngine.useOnLock(save, it.id, worldId) }
+        if (result == PlotEngine.LockUse.OPENED) {
+            Sfx.play(this, Sfx.DOOR)
+            activeItemId = null
+            refreshInventory()
+            autosave()
+            checkGoal()
+            return
+        }
+        Sfx.play(this, Sfx.LOCKED)
+        comment(if (result == PlotEngine.LockUse.STAYS_SHUT) getString(R.string.lock_stays_shut, active!!.name) else hint)
     }
 
     override fun onNpcReached(npc: Npc) {
@@ -754,6 +771,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
                 is PlotNotice.ItemGranted ->
                     getString(R.string.plot_item_granted, save.world.items[notice.itemId]?.name ?: notice.itemId)
                 is PlotNotice.KnowledgeLearned -> getString(R.string.plot_knowledge_learned, notice.name)
+                is PlotNotice.LockOpened -> getString(R.string.plot_lock_opened, notice.name)
             }
         }
         if (lines.isEmpty()) return

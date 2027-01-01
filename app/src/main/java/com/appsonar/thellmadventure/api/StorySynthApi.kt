@@ -81,7 +81,8 @@ object StorySynthApi {
                 "- startgebiet: die erste Außenparzelle (gelaende = ${Limits.PARCEL} Zeilen à " +
                     "${Limits.PARCEL} Zeichen: g Gras, w Weg, s Sand, e Erde, b Blumen, ~ Wasser, f Fels; " +
                     "Zeile 1 = Nordkante). Setze 1-${Limits.MAX_BUILDINGS} Gebäude (Grundriss 2-3 × 2-3, " +
-                    "Tür an der Südseite) – ihr Inneres entsteht erst beim Betreten."
+                    "Tür an der Südseite) – ihr Inneres entsteht erst beim Betreten. Im Startgebiet ist nichts " +
+                    "verschlossen, alle planId bleiben leer: die Elemente des Plans platziert das Spiel später."
             )
             appendLine("Kacheln (tx,ty) sind lokal und beginnen bei 0. Alles auf Deutsch.")
             appendLine()
@@ -348,5 +349,5 @@ object StorySynthApi {
     private const val FALLBACK_GOAL = "Das verschollene Kleinod: Niemand weiß, wie es aussieht. Du wirst es erkennen."
 
     /** Holder value of the goal item that has not been placed yet. */
-    const val HOLDER_HIDDEN = "versteckt"
+    const val HOLDER_HIDDEN = Item.HOLDER_HIDDEN
 }

@@ -96,6 +96,46 @@ object PlotEngine {
         settle(save, plot)
     }
 
+    /** What using an item on a locked world thing did. */
+    enum class LockUse { NOT_A_LOCK, OPENED, STAYS_SHUT }
+
+    /** The plot lock bound to world thing [worldId] (prop, building or door key). */
+    fun lockAt(save: GameSave, worldId: String): Lock? {
+        val plot = save.world.plot ?: return null
+        return plot.locks.firstOrNull { plot.bindings[it.id] == worldId }
+    }
+
+    /**
+     * The player uses item [itemId] on the locked thing [worldId] – the engine,
+     * not the AI, decides whether it opens.
+     */
+    fun useOnLock(save: GameSave, itemId: String, worldId: String): LockUse {
+        val lock = lockAt(save, worldId) ?: return LockUse.NOT_A_LOCK
+        if (lock.id in save.world.plot!!.progress.opened) return LockUse.OPENED
+        GameEngine.apply(save, listOf(Effect.UseItemOn(itemId, worldId)))
+        return if (lock.id in save.world.plot!!.progress.opened) LockUse.OPENED else LockUse.STAYS_SHUT
+    }
+
+    /**
+     * Starts the plot again for a saved story: progress back to the start,
+     * bindings kept only where the copied world still has the thing.
+     */
+    fun resetForReplay(save: GameSave) {
+        val plot = save.world.plot ?: return
+        with(plot.progress) {
+            stageIndex = 0
+            completed.clear()
+            fulfilled.clear()
+            learned.clear()
+            opened.clear()
+            revealed.clear()
+            granted.clear()
+        }
+        plot.notices.clear()
+        plot.bindings.entries.removeAll { !save.world.exists(it.value) }
+        plot.start.filter { plot.element(it)?.kind == ElementKind.KNOWLEDGE }.forEach { plot.progress.learned.add(it) }
+    }
+
     /** Messages for the player since the last call. */
     fun drainNotices(save: GameSave): List<PlotNotice> {
         val plot = save.world.plot ?: return emptyList()
@@ -174,14 +214,40 @@ object PlotEngine {
 
     // ---- Effects of the plot ---------------------------------------------------
 
+    /**
+     * Opens [lock] in the world and releases its content there: into the
+     * bound container, or into the room behind a bound door or building – at
+     * once if that room exists, else when it is generated. Knowledge is
+     * learned and places revealed right away. A lock that was never bound to
+     * a world thing hands its items straight to the player.
+     */
     private fun open(save: GameSave, plot: Plot, lock: Lock) {
         if (!plot.progress.opened.add(lock.id)) return
-        save.world.addFact("„${lock.name}“ ist geöffnet")
+        val world = save.world
+        world.addFact("„${lock.name}“ ist geöffnet")
+        plot.notices.add(PlotNotice.LockOpened(lock.name))
+        val bound = plot.bindings[lock.id]
+        val container = bound?.let { id -> world.allProps().firstOrNull { it.id == id } }
+        val building = bound?.let { world.outdoor?.buildings?.get(it) }
+        val door = bound?.let(world::door)?.second
+        container?.let { it.states.remove("verschlossen"); it.states["offen"] = true }
+        building?.let { it.locked = false; it.lockHint = null }
+        door?.let { it.locked = false; it.lockHint = null }
+        val behind = (building?.targetRoomId ?: door?.targetRoomId)?.let(world::room)
         lock.content.forEach { id ->
             when (plot.element(id)?.kind) {
-                ElementKind.ITEM -> grant(save, plot, id)
                 ElementKind.KNOWLEDGE -> learn(save, plot, id)
-                ElementKind.PLACE -> reveal(save, plot, id)
+                ElementKind.PLACE -> {
+                    reveal(save, plot, id)
+                    if (behind != null && id !in plot.bindings) plot.bindings[id] = behind.id
+                }
+                ElementKind.ITEM -> when {
+                    !PlotPlacer.needsPlacement(world, plot, id) -> Unit
+                    container != null && container.itemId == null -> PlotPlacer.putItemInto(save, plot, id, container)
+                    behind != null -> PlotPlacer.putItemIn(save, plot, id, PlotPlacer.Place.InRoom(behind))
+                    building != null || door != null -> Unit
+                    else -> grant(save, plot, id)
+                }
                 else -> Unit
             }
         }
@@ -259,7 +325,22 @@ object PlotEngine {
         if (elementId == plot.finale.goalId) return bound == itemId
         if (realisesOther(plot, elementId, itemId)) return false
         if (bound != null) return bound == itemId || PlotNames.normalize(element.name) == PlotNames.normalize(item.name)
-        return PlotNames.matches(element.name, item.name).also { if (it) plot.bindings[elementId] = itemId }
+        val match = PlotNames.matches(element.name, item.name) && bestItemFor(plot, item.name) == elementId
+        return match.also { if (it) plot.bindings[elementId] = itemId }
+    }
+
+    /**
+     * Of the unbound plan items a world name matches, the one it names best:
+     * an exact name, else the longest contained one – "Rostiger Schlüssel"
+     * is the rusty key even if a plain "Schlüssel" is asked for first.
+     */
+    private fun bestItemFor(plot: Plot, worldName: String): String? {
+        val wanted = PlotNames.normalize(worldName)
+        return plot.elements
+            .filter { it.kind == ElementKind.ITEM && it.id != plot.finale.goalId && it.id !in plot.bindings }
+            .filter { PlotNames.matches(it.name, worldName) }
+            .maxByOrNull { PlotNames.normalize(it.name).let { name -> if (name == wanted) Int.MAX_VALUE else name.length } }
+            ?.id
     }
 
     /** World thing [worldId] realises element or lock [planId]; a name match binds it. */
@@ -281,5 +362,6 @@ object PlotEngine {
             ?: world.npcs[id]?.name
             ?: world.allProps().firstOrNull { it.id == id }?.name
             ?: world.outdoor?.buildings?.get(id)?.name
+            ?: world.door(id)?.second?.label
             ?: world.placeName(id)
 }
