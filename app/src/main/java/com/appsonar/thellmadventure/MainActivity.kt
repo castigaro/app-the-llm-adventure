@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
@@ -15,6 +17,7 @@ import com.appsonar.common.llm.ProviderSettings
 import com.appsonar.common.update.UpdateChecker
 import com.appsonar.common.update.UpdateUi
 import com.appsonar.thellmadventure.data.GameSave
+import com.appsonar.thellmadventure.data.SaveExport
 import com.appsonar.thellmadventure.data.SaveStore
 import com.appsonar.thellmadventure.databinding.ActivityMainBinding
 import com.appsonar.thellmadventure.background.StoryWeaver
@@ -34,13 +37,29 @@ class MainActivity : AppCompatActivity() {
     private lateinit var adapter: SaveAdapter
     private val updateChecker = UpdateChecker(VERSION_URL, BuildConfig.VERSION_CODE)
 
+    /** Save whose export waits for the file picker; survives rotation via the instance state. */
+    private var pendingExportId: String? = null
+    private val exportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val save = SaveStore.getAll(this).firstOrNull { it.id == pendingExportId }
+        pendingExportId = null
+        if (uri == null || save == null) return@registerForActivityResult
+        val written = runCatching {
+            val out = contentResolver.openOutputStream(uri) ?: error("no output stream")
+            out.use { it.write(SaveExport.json(save).toByteArray()) }
+        }.isSuccess
+        Toast.makeText(this, if (written) R.string.main_export_done else R.string.main_export_failed, Toast.LENGTH_SHORT).show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingExportId = savedInstanceState?.getString(STATE_PENDING_EXPORT)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         setSupportActionBar(binding.toolbar)
 
-        adapter = SaveAdapter(onTap = ::openSave, onLongPress = ::confirmDelete)
+        adapter = SaveAdapter(onTap = ::openSave, onLongPress = ::showSaveActions)
         binding.saveList.layoutManager = LinearLayoutManager(this)
         binding.saveList.adapter = adapter
 
@@ -66,6 +85,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshSaves()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PENDING_EXPORT, pendingExportId)
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -120,6 +144,20 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun showSaveActions(save: GameSave) {
+        AlertDialog.Builder(this)
+            .setTitle(save.name)
+            .setItems(arrayOf(getString(R.string.main_export_save), getString(R.string.delete))) { _, which ->
+                if (which == 0) exportSave(save) else confirmDelete(save)
+            }
+            .show()
+    }
+
+    private fun exportSave(save: GameSave) {
+        pendingExportId = save.id
+        exportLauncher.launch(SaveExport.fileName(save.name, System.currentTimeMillis()))
+    }
+
     private fun confirmDelete(save: GameSave) {
         AlertDialog.Builder(this)
             .setTitle(R.string.main_delete_save_title)
@@ -135,5 +173,6 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val VERSION_URL =
             "https://github.com/castigaro/app-the-llm-adventure/releases/download/latest/the-llm-adventure-version.json"
+        private const val STATE_PENDING_EXPORT = "pendingExport"
     }
 }

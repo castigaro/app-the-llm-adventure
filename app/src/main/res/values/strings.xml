@@ -10,6 +10,9 @@
     <string name="main_no_saves">Noch keine Spielstände — starte ein neues Abenteuer!</string>
     <string name="main_delete_save_title">Spielstand löschen?</string>
     <string name="main_delete_save_message">„%1$s" wird endgültig gelöscht.</string>
+    <string name="main_export_save">Exportieren …</string>
+    <string name="main_export_done">Spielstand exportiert.</string>
+    <string name="main_export_failed">Export fehlgeschlagen.</string>
     <string name="delete">Löschen</string>
     <string name="cancel">Abbrechen</string>
     <string name="ok">OK</string>
