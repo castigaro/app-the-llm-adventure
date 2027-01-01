@@ -16,7 +16,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.android.controller.ActivityController
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -27,6 +26,7 @@ class NewGameActivityTest {
     private val original = StoryWeber.synthese
     private val weiter = CountDownLatch(1)
     private val aufrufe = AtomicInteger()
+    private val controller = Robolectric.buildActivity(NewGameActivity::class.java)
 
     @Before
     fun setup() {
@@ -39,25 +39,26 @@ class NewGameActivityTest {
     fun teardown() {
         weiter.countDown()
         StoryWeber.synthese = original
+        // Sonst beobachtet dieser Bildschirm den StoryWeber noch im nächsten Test.
+        controller.pause().stop().destroy()
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
-    private fun ActivityController<NewGameActivity>.optionen(): ViewGroup = get().findViewById(R.id.optionContainer)
+    private fun optionen(): ViewGroup = controller.get().findViewById(R.id.optionContainer)
 
-    private fun ActivityController<NewGameActivity>.laedt(): Boolean =
-        get().findViewById<View>(R.id.loadingOverlay).visibility == View.VISIBLE
+    private fun laedt(): Boolean =
+        controller.get().findViewById<View>(R.id.loadingOverlay).visibility == View.VISIBLE
 
     /** Erste Geschichte wählen und jede Frage mit der ersten Option beantworten. */
-    private fun webend(): ActivityController<NewGameActivity> {
-        val controller = Robolectric.buildActivity(NewGameActivity::class.java).setup()
+    private fun webenLassen() {
+        controller.setup()
         idle()
-        while (controller.optionen().childCount > 0) {
-            controller.optionen().getChildAt(0).performClick()
+        while (optionen().childCount > 0) {
+            optionen().getChildAt(0).performClick()
             idle()
         }
-        assertTrue(controller.laedt())
-        return controller
+        assertTrue(laedt())
     }
 
     private fun fertigWeben() {
@@ -67,40 +68,41 @@ class NewGameActivityTest {
         idle()
     }
 
-    private fun ActivityController<NewGameActivity>.naechsterBildschirm(): String? {
+    private fun naechsterBildschirm(): String? {
         idle()
-        return shadowOf(get()).nextStartedActivity?.component?.className
+        return shadowOf(controller.get()).nextStartedActivity?.component?.className
     }
 
     @Test
     fun `Neuerstellung waehrend des Webens fuehrt trotzdem ins Spiel`() {
-        val controller = webend()
+        webenLassen()
         controller.recreate()
         idle()
-        assertTrue(controller.laedt())
+        assertTrue(laedt())
 
         fertigWeben()
 
-        assertEquals(GameActivity::class.java.name, controller.naechsterBildschirm())
+        assertEquals(GameActivity::class.java.name, naechsterBildschirm())
         assertEquals(1, aufrufe.get())
     }
 
     @Test
     fun `minimiert fertig gewebt oeffnet das Spiel bei der Rueckkehr`() {
-        val controller = webend()
+        webenLassen()
         controller.pause().stop()
 
         fertigWeben()
-        assertNull(controller.naechsterBildschirm())
-        controller.restart().start().resume()
+        assertTrue(StoryWeber.stand.value is StoryWeber.Stand.Fertig)
+        assertNull(naechsterBildschirm())
+        controller.restart().resume()
 
-        assertEquals(GameActivity::class.java.name, controller.naechsterBildschirm())
+        assertEquals(GameActivity::class.java.name, naechsterBildschirm())
     }
 
     @Test
     fun `beantwortete Fragen ueberleben eine Neuerstellung`() {
-        val controller = Robolectric.buildActivity(NewGameActivity::class.java).setup()
-        controller.optionen().getChildAt(0).performClick()
+        controller.setup()
+        optionen().getChildAt(0).performClick()
         val frage = controller.get().findViewById<android.widget.TextView>(R.id.questionText).text.toString()
 
         controller.recreate()
