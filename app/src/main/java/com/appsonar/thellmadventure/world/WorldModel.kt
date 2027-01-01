@@ -427,7 +427,7 @@ class Npc(
 }
 
 /**
- * A manifested crafting recipe: 2–3 sorted ingredient IDs → result.
+ * A manifested crafting recipe: two sorted ingredient IDs → result.
  * [outputItemId] null means "impossible" – that too is a fixed fact
  * that is repeated without another AI call.
  */

@@ -4,8 +4,11 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.appsonar.common.llm.ProviderSettings
 import com.appsonar.thellmadventure.data.GameSave
-import com.appsonar.thellmadventure.world.IconSpec
 import com.appsonar.thellmadventure.world.Item
+import com.appsonar.thellmadventure.world.ItemRole
+import com.appsonar.thellmadventure.world.Plot
+import com.appsonar.thellmadventure.world.PlotElement
+import com.appsonar.thellmadventure.world.PlotFixtures
 import com.appsonar.thellmadventure.world.Room
 import com.appsonar.thellmadventure.world.WorldState
 import okhttp3.mockwebserver.MockResponse
@@ -53,113 +56,102 @@ class CraftApiTest {
         put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
     }.toString())
 
-    private fun saveWithTwoItems(): GameSave {
+    private class Bench(val save: GameSave, val lantern: Item, val oil: Item, val flint: Item)
+
+    /** The lantern, the oil and the flint (the recipe's tool) carried, bound to the fixture plot. */
+    private fun bench(plot: Plot = PlotFixtures.plot()): Bench {
         val world = WorldState()
-        world.addRoom(Room("r1", "Halle", 6, 4))
-        val a = Item(world.nextId("i"), "Stock", holder = Item.HOLDER_INVENTORY, icon = IconSpec.derived("Stock"))
-        val b = Item(world.nextId("i"), "Schnur", holder = Item.HOLDER_INVENTORY, icon = IconSpec.derived("Schnur"))
-        world.addItem(a); world.addItem(b)
-        return GameSave(name = "T", world = world, roomId = "r1")
+        world.addRoom(Room("r1", "Werkstatt", 6, 4))
+        fun carried(name: String) = Item(world.nextId("i"), name, holder = Item.HOLDER_INVENTORY).also(world::addItem)
+        val lantern = carried("Leere Laterne")
+        val oil = carried("Lampenöl")
+        val flint = carried("Feuerstein")
+        world.plot = plot.also {
+            it.bindings["G2"] = lantern.id
+            it.bindings["G3"] = oil.id
+            it.bindings["G4"] = flint.id
+        }
+        return Bench(GameSave(name = "T", world = world, roomId = "r1"), lantern, oil, flint)
     }
 
     @Test
-    fun `successful crafting consumes ingredients and puts the result into the inventory`() {
-        val save = saveWithTwoItems()
-        val ids = save.world.inventory().map { it.id }
-        server.enqueue(anthropic(JSONObject().apply {
-            put("ergebnis", "neu")
-            put("text", "Du bindest eine Angel.")
-            put("item", JSONObject().put("name", "Angel").put("beschreibung", "Zum Fischen.")
-                .put("icon", JSONObject().put("motiv", "haken").put("material", "holz").put("farbe", 2).put("leuchtet", false).put("abgenutzt", false)))
-        }.toString()))
+    fun `a planned recipe is made by the engine without an AI call`() {
+        val bench = bench()
+        val plot = bench.save.world.plot!!
+        // Stage 3 needs the recipe and the use on the fire; the use is already done.
+        plot.progress.stageIndex = 2
+        plot.progress.fulfilled.add("use:G5@X1")
 
-        val res = CraftApi.craft(context, save, ids)
+        val res = CraftApi.craft(context, bench.save, listOf(bench.oil.id, bench.lantern.id))
 
+        assertEquals(0, server.requestCount)
         assertTrue(res.success)
-        assertEquals("Angel", res.newItem?.name)
-        assertTrue(res.newItem?.holder == Item.HOLDER_INVENTORY)
-        // Ingredients are consumed
-        ids.forEach { assertEquals(Item.HOLDER_CONSUMED, save.world.items[it]!!.holder) }
-        // Recipe is manifested
-        assertNotNull(save.world.recipeFor(ids))
+        assertEquals("Aus Lampenöl und Leere Laterne entsteht Gefüllte Laterne.", res.text)
+        val filled = res.newItem!!
+        assertEquals("Gefüllte Laterne", filled.name)
+        assertEquals(Item.HOLDER_INVENTORY, filled.holder)
+        assertEquals(filled.id, plot.bindings["G5"])
+        assertEquals(Item.HOLDER_CONSUMED, bench.lantern.holder)
+        assertEquals(Item.HOLDER_CONSUMED, bench.oil.holder)
+        assertEquals("the recipe's tool stays", Item.HOLDER_INVENTORY, bench.flint.holder)
+        assertTrue("craft:R1" in plot.progress.fulfilled)
+        assertTrue("the stage advances", "S3" in plot.progress.completed)
+        assertNotNull(bench.save.world.recipes.single { it.outputItemId == filled.id })
     }
 
     @Test
-    fun `a crafted planned result fulfils its recipe in the plot`() {
-        val save = saveWithTwoItems()
-        save.world.plot = com.appsonar.thellmadventure.world.PlotFixtures.plot()
-        server.enqueue(anthropic(JSONObject().apply {
-            put("ergebnis", "neu")
-            put("text", "Das Öl glänzt im Glas.")
-            put("item", JSONObject().put("name", "Gefüllte Laterne").put("beschreibung", "Bereit.")
-                .put("icon", JSONObject().put("motiv", "laterne").put("material", "messing").put("farbe", 3).put("leuchtet", false).put("abgenutzt", false)))
-        }.toString()))
+    fun `an input that is a tool is kept`() {
+        val base = PlotFixtures.plot()
+        val elements = base.elements.map { if (it.id == "G2") PlotElement("G2", it.kind, it.name, it.description, ItemRole.TOOL) else it }
+        val bench = bench(Plot(elements, base.locks, base.recipes, base.stages, base.secrets, base.finale, base.start))
 
-        val res = CraftApi.craft(context, save, save.world.inventory().map { it.id })
+        assertTrue(CraftApi.craft(context, bench.save, listOf(bench.lantern.id, bench.oil.id)).success)
 
-        assertTrue("craft:R1" in save.world.plot!!.progress.fulfilled)
-        assertEquals(res.newItem?.id, save.world.plot!!.bindings["G5"])
+        assertEquals(Item.HOLDER_INVENTORY, bench.lantern.holder)
+        assertEquals(Item.HOLDER_CONSUMED, bench.oil.holder)
     }
 
     @Test
-    fun `the workbench never makes the goal or another plot item`() {
-        val save = saveWithTwoItems()
-        save.world.plot = com.appsonar.thellmadventure.world.PlotFixtures.plot()
-        val ids = save.world.inventory().map { it.id }
-        server.enqueue(anthropic(JSONObject().apply {
-            put("ergebnis", "neu")
-            put("text", "Ein Stein, der leuchtet.")
-            put("item", JSONObject().put("name", "Leuchtstein").put("beschreibung", "Glimmt.")
-                .put("icon", JSONObject().put("motiv", "kristall").put("material", "kristall").put("farbe", 3).put("leuchtet", true).put("abgenutzt", false)))
-        }.toString()))
+    fun `a planned recipe needs its tool carried`() {
+        val bench = bench()
+        bench.flint.holder = Item.HOLDER_CONSUMED
 
-        val res = CraftApi.craft(context, save, ids)
+        val res = CraftApi.craft(context, bench.save, listOf(bench.lantern.id, bench.oil.id))
 
         assertFalse(res.success)
-        assertTrue(save.world.items.values.none { it.name == "Leuchtstein" })
-        ids.forEach { assertEquals(Item.HOLDER_INVENTORY, save.world.items[it]!!.holder) }
-        // Not cached: a misnamed planned result must not block the combination for good.
-        assertTrue(save.world.recipeFor(ids) == null)
+        assertEquals("Dafür fehlt dir noch das passende Werkzeug.", res.text)
+        assertEquals(Item.HOLDER_INVENTORY, bench.lantern.holder)
+        assertEquals(0, server.requestCount)
     }
 
     @Test
-    fun `impossible combination is cached and not asked again the second time`() {
-        val save = saveWithTwoItems()
-        val ids = save.world.inventory().map { it.id }
-        server.enqueue(anthropic(JSONObject().apply {
-            put("ergebnis", "unmoeglich")
-            put("text", "Das passt nicht zusammen.")
-        }.toString()))
+    fun `an unplanned pair makes nothing and its reason is cached`() {
+        val bench = bench()
+        val world = bench.save.world
+        val itemsBefore = world.items.size
+        server.enqueue(anthropic(JSONObject().put("text", "Öl und Stein wollen nichts miteinander zu tun haben.").toString()))
 
-        val first = CraftApi.craft(context, save, ids)
+        val first = CraftApi.craft(context, bench.save, listOf(bench.oil.id, bench.flint.id))
+        val again = CraftApi.craft(context, bench.save, listOf(bench.flint.id, bench.oil.id))
+
         assertFalse(first.success)
+        assertEquals("Öl und Stein wollen nichts miteinander zu tun haben.", first.text)
+        assertEquals(first.text, again.text)
         assertEquals(1, server.requestCount)
-
-        // Second attempt: cache hit, NO further request
-        val second = CraftApi.craft(context, save, ids)
-        assertFalse(second.success)
-        assertEquals(1, server.requestCount)
+        assertEquals(itemsBefore, world.items.size)
+        assertTrue(listOf(bench.oil, bench.flint).all { it.holder == Item.HOLDER_INVENTORY })
+        assertTrue(world.recipes.single().outputItemId == null)
+        val prompt = JSONObject(server.takeRequest().body.readUtf8()).getString("system")
+        assertTrue(prompt, "EIN kurzer, stimmiger Satz" in prompt && "Kein neuer Gegenstand" in prompt)
     }
 
     @Test
-    fun `known successful recipe yields a result again without an API call`() {
-        val save = saveWithTwoItems()
-        val ids = save.world.inventory().map { it.id }
-        server.enqueue(anthropic(JSONObject().apply {
-            put("ergebnis", "neu")
-            put("text", "Verbunden.")
-            put("item", JSONObject().put("name", "Fackel").put("beschreibung", "Licht.")
-                .put("icon", JSONObject().put("motiv", "fackel").put("material", "holz").put("farbe", 3).put("leuchtet", true).put("abgenutzt", false)))
-        }.toString()))
-        CraftApi.craft(context, save, ids)
+    fun `the workbench joins exactly two items`() {
+        val bench = bench()
 
-        // Add the same (freshly obtained, same-named) ingredients again
-        val c = Item(save.world.nextId("i"), "Stock", holder = Item.HOLDER_INVENTORY, icon = IconSpec.derived("Stock"))
-        val d = Item(save.world.nextId("i"), "Schnur", holder = Item.HOLDER_INVENTORY, icon = IconSpec.derived("Schnur"))
-        // Cache key is based on IDs – using the originals for this recipe again
-        // is not possible (consumed), so we check the replay path
-        // via recipeFor with the same original IDs:
-        assertNotNull(save.world.recipeFor(ids))
-        assertEquals(1, server.requestCount)
+        val res = CraftApi.craft(context, bench.save, listOf(bench.lantern.id))
+
+        assertFalse(res.success)
+        assertEquals(0, server.requestCount)
     }
 }

@@ -188,19 +188,6 @@ object PlotPlacer {
         }
     }
 
-    /**
-     * true if crafting may not make an item of this name: it would pass for a
-     * plot item that is no planned recipe result – unless it is exactly one.
-     */
-    fun reservedForCrafting(save: GameSave, name: String): Boolean {
-        val plot = save.world.plot ?: return false
-        val wanted = PlotNames.normalize(name)
-        val outputs = plot.recipes.map { it.outputId }.toSet()
-        val items = plot.elements.filter { it.kind == ElementKind.ITEM }
-        if (items.any { it.id in outputs && PlotNames.normalize(it.name) == wanted }) return false
-        return items.any { it.id !in outputs && PlotNames.matches(it.name, name) }
-    }
-
     /** The "PLATZIERE HIER" block of the place prompt; empty without placements. */
     fun promptLines(placements: List<Placement>, kind: PlaceKind): String {
         if (placements.isEmpty()) return ""

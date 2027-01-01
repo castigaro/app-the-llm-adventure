@@ -1,6 +1,8 @@
 package com.appsonar.thellmadventure.game
 
 import com.appsonar.thellmadventure.world.Block
+import com.appsonar.thellmadventure.world.ElementKind
+import com.appsonar.thellmadventure.world.ItemRole
 import com.appsonar.thellmadventure.world.Hint
 import com.appsonar.thellmadventure.world.Lock
 import com.appsonar.thellmadventure.world.Plot
@@ -154,6 +156,38 @@ class PlotValidatorTest {
         stages[0] = Stage(first.id, first.title, first.goal, first.ways, first.rewards, listOf(Hint("W1", "O1")))
 
         assertRejected(variant(stages = stages), "Hinweisquelle O1 ist keine Figur")
+    }
+
+    // ---- Consumption ----------------------------------------------------------
+
+    private fun withLastStageUsingTheLantern(role: ItemRole): Plot {
+        val elements = base.elements.map { if (it.id == "G2") PlotElement("G2", it.kind, it.name, it.description, role) else it }
+        val stages = base.stages.toMutableList()
+        stages[3] = stages[3].withWays(listOf(Block.Use("G2", "X1")))
+        return Plot(elements, base.locks, base.recipes, stages, base.secrets, base.finale, base.start)
+    }
+
+    @Test
+    fun `an item used up before a later stage needs it is rejected`() {
+        assertRejected(
+            withLastStageUsingTheLantern(ItemRole.INGREDIENT),
+            "„Leere Laterne“ wird in Etappe 3 verbraucht, Etappe 4 braucht es danach noch",
+        )
+    }
+
+    @Test
+    fun `a tool is never used up`() {
+        assertEquals(emptyList<String>(), PlotValidator.validate(withLastStageUsingTheLantern(ItemRole.TOOL)))
+    }
+
+    @Test
+    fun `one way cannot use the same item up twice`() {
+        val elements = base.elements + PlotElement("G7", ElementKind.ITEM, "Laternenkranz", "…", ItemRole.JUNK)
+        val recipes = base.recipes + PlotRecipe("R2", listOf("G2", "G6"), null, "G7")
+        val stages = base.stages.toMutableList()
+        stages[2] = stages[2].withWays(listOf(Block.Craft("R1"), Block.Craft("R2"), Block.Use("G5", "X1")))
+
+        assertRejected(variant(elements = elements, recipes = recipes, stages = stages), "„Leere Laterne“ kann nur einmal verbraucht werden")
     }
 
     @Test

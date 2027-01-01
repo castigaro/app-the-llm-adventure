@@ -14,7 +14,7 @@ object PlotFixtures {
     fun plot(): Plot = Plot(
         elements = listOf(
             PlotElement("G1", ElementKind.ITEM, "Leuchtstein", "Er speichert das Licht.", ItemRole.GOAL),
-            PlotElement("G2", ElementKind.ITEM, "Leere Laterne", "Verbeult, aber dicht.", ItemRole.TOOL),
+            PlotElement("G2", ElementKind.ITEM, "Leere Laterne", "Verbeult, aber dicht.", ItemRole.INGREDIENT),
             PlotElement("G3", ElementKind.ITEM, "Lampenöl", "Riecht nach Fisch.", ItemRole.INGREDIENT),
             PlotElement("G4", ElementKind.ITEM, "Feuerstein", "Schlägt Funken.", ItemRole.TOOL),
             PlotElement("G5", ElementKind.ITEM, "Gefüllte Laterne", "Bereit zu brennen.", ItemRole.KEY),
@@ -65,7 +65,7 @@ object PlotFixtures {
     fun planJson(): JSONObject = JSONObject().apply {
         put("elemente", JSONArray().apply {
             put(element("G1", "gegenstand", "Leuchtstein", "ziel"))
-            put(element("G2", "gegenstand", "Leere Laterne", "werkzeug"))
+            put(element("G2", "gegenstand", "Leere Laterne", "zutat"))
             put(element("G3", "gegenstand", "Lampenöl", "zutat"))
             put(element("G4", "gegenstand", "Feuerstein", "werkzeug"))
             put(element("G5", "gegenstand", "Gefüllte Laterne", "schluessel"))

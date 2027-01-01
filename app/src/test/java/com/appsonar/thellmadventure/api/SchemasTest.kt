@@ -14,10 +14,12 @@ class SchemasTest {
     @Test
     fun `template shows fields, nesting and choice values`() {
         assertEquals(
-            """{"ergebnis": "neu|unmoeglich", "text": "…", "item": {"name": "…", "beschreibung": "…", """ +
+            """{"sag": "…", "optionen": ["…", …], "effekte": ["…", …], "neues_item": {"name": "…", "beschreibung": "…", """ +
                 """"icon": {"motiv": "…", "material": "…", "farbe": 0, "leuchtet": false, "abgenutzt": false}} oder null}""",
-            Schemas.template(Schemas.craft()),
+            Schemas.template(Schemas.dialog()),
         )
+        assertTrue("\"palette\": \"rost|stahl|" in Schemas.template(Schemas.room()))
+        assertEquals("""{"text": "…"}""", Schemas.template(Schemas.craftRefusal()))
     }
 
     @Test

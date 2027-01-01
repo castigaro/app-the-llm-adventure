@@ -34,6 +34,7 @@ import com.appsonar.thellmadventure.game.PlotEngine
 import com.appsonar.thellmadventure.background.AiService
 import com.appsonar.thellmadventure.render.IsoView
 import com.appsonar.thellmadventure.ui.CraftingController
+import com.appsonar.thellmadventure.ui.DiaryText
 import com.appsonar.thellmadventure.ui.InventoryBarAdapter
 import com.appsonar.thellmadventure.ui.InventoryListAdapter
 import com.appsonar.thellmadventure.ui.InventoryRow
@@ -41,6 +42,7 @@ import com.appsonar.thellmadventure.world.Building
 import com.appsonar.thellmadventure.world.DemoWorld
 import com.appsonar.thellmadventure.world.Door
 import com.appsonar.thellmadventure.world.Item
+import com.appsonar.thellmadventure.world.ItemRole
 import com.appsonar.thellmadventure.world.Limits
 import com.appsonar.thellmadventure.world.Npc
 import com.appsonar.thellmadventure.world.PlotNotice
@@ -512,8 +514,9 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     private fun onInventoryTap(item: Item) {
         activeItemId = if (activeItemId == item.id) null else item.id
         refreshInventory()
+        val label = if (PlotEngine.roleOf(save, item.id) == ItemRole.TOOL) getString(R.string.item_tool, item.name) else item.name
         comment(
-            if (activeItemId != null) getString(R.string.use_needs_target, item.name)
+            if (activeItemId != null) getString(R.string.use_needs_target, label)
             else getString(R.string.item_deselected)
         )
     }
@@ -575,6 +578,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     private fun showMenu() {
         val fullscreen = AppSettings.isFullscreen(this)
         val options = arrayOf(
+            getString(R.string.menu_diary),
             getString(R.string.game_save),
             getString(R.string.game_save_as_story),
             getString(R.string.game_settings),
@@ -585,17 +589,27 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             .setTitle(R.string.game_menu_title)
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> saveNamedSlot()
-                    1 -> saveAsStory()
-                    2 -> startActivity(android.content.Intent(this, GameSettingsActivity::class.java))
-                    3 -> {
+                    0 -> showDiary()
+                    1 -> saveNamedSlot()
+                    2 -> saveAsStory()
+                    3 -> startActivity(android.content.Intent(this, GameSettingsActivity::class.java))
+                    4 -> {
                         AppSettings.setFullscreen(this, !fullscreen)
                         applyFullscreen(!fullscreen)
                     }
-                    4 -> confirmQuit()
+                    5 -> confirmQuit()
                 }
             }
             .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** The diary: stages done, the current goal, what the player learned and from whom. */
+    private fun showDiary() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.diary_title)
+            .setMessage(DiaryText.build(this, save))
+            .setPositiveButton(R.string.ok, null)
             .show()
     }
 

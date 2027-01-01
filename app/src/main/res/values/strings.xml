@@ -72,6 +72,17 @@
     <!-- Game screen -->
     <string name="game_menu">Menü</string>
     <string name="game_menu_title">Spielmenü</string>
+    <string name="menu_diary">Tagebuch</string>
+    <string name="diary_title">Tagebuch</string>
+    <string name="diary_done">Geschafft</string>
+    <string name="diary_now">Jetzt</string>
+    <string name="diary_finale">Der rote Faden ist gesponnen – jetzt fehlt nur noch das Ziel.</string>
+    <string name="diary_knowledge">Erfahren</string>
+    <string name="diary_knowledge_entry">%1$s: %2$s (%3$s)</string>
+    <string name="diary_knowledge_entry_plain">%1$s: %2$s</string>
+    <string name="diary_secrets">Gelüftete Geheimnisse</string>
+    <string name="diary_nothing_yet">Noch nichts.</string>
+    <string name="diary_no_plot">Diese Welt folgt keinem roten Faden.</string>
     <string name="game_recenter">⌖ Zentrieren</string>
     <string name="game_save">Spielstand sichern</string>
     <string name="game_saved">Spielstand gesichert.</string>
@@ -133,7 +144,11 @@
 
     <!-- Crafting -->
     <string name="craft_title">Werkbank</string>
-    <string name="craft_hint">Lege 2–3 Gegenstände in die Slots und verbinde sie zu etwas Neuem.</string>
+    <string name="craft_hint">Lege zwei Gegenstände in die beiden Slots und verbinde sie zu etwas Neuem. Werkzeuge bleiben dir erhalten.</string>
+    <string name="craft_planned">Aus %1$s und %2$s entsteht %3$s.</string>
+    <string name="craft_need_two">Dafür brauchst du genau zwei Gegenstände.</string>
+    <string name="craft_missing_tool">Dafür fehlt dir noch das passende Werkzeug.</string>
+    <string name="item_tool">%1$s (Werkzeug)</string>
     <string name="craft_combine">Verbinden</string>
     <string name="craft_impossible">Das passt nicht zusammen.</string>
     <string name="craft_slipped">Die Teile rutschen dir aus den Händen — versuch es gleich noch mal.</string>

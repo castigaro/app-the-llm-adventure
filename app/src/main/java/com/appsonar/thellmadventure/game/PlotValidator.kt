@@ -2,8 +2,11 @@ package com.appsonar.thellmadventure.game
 
 import com.appsonar.thellmadventure.world.Block
 import com.appsonar.thellmadventure.world.ElementKind
+import com.appsonar.thellmadventure.world.ItemRole
 import com.appsonar.thellmadventure.world.Plot
+import com.appsonar.thellmadventure.world.PlotRecipe
 import com.appsonar.thellmadventure.world.Reward
+import com.appsonar.thellmadventure.world.Way
 
 /**
  * Proves a plot solvable before the run begins – as a graph check, without
@@ -17,6 +20,12 @@ import com.appsonar.thellmadventure.world.Reward
  * a lock content or the start. Stage i may use the start, free elements,
  * rewards of the stages before it, hints up to it and whatever locks and
  * recipes open up from there.
+ *
+ * Consumption: a recipe uses up its inputs unless they are tools. An item
+ * that a stage must use up (every way crafts it away) cannot serve a later
+ * stage that needs it on every way, nor a lock opener needed after that.
+ * Steps stay done once done, so a step repeated from an earlier stage and
+ * owning the item never count as such a need.
  */
 object PlotValidator {
 
@@ -32,6 +41,7 @@ object PlotValidator {
         val errors = mutableListOf<String>()
         checkIntegrity(plot, errors)
         checkSolvability(plot, errors)
+        checkConsumption(plot, errors)
         return errors.distinct()
     }
 
@@ -222,6 +232,69 @@ object PlotValidator {
             }
         }
         return reached
+    }
+
+    // ---- Consumption ----------------------------------------------------------
+
+    private fun checkConsumption(plot: Plot, errors: MutableList<String>) {
+        fun usedUp(recipe: PlotRecipe) = recipe.inputs.filter { plot.element(it)?.role != ItemRole.TOOL }
+        fun crafts(way: Way) = way.blocks.filterIsInstance<Block.Craft>().mapNotNull { plot.recipe(it.recipeId) }
+
+        // Where an item is used up for sure, and the blocks done for sure before each stage.
+        val usedUpAt = linkedMapOf<String, Int>()
+        val doneBefore = mutableListOf<Set<String>>()
+        var done = emptySet<String>()
+        plot.stages.forEachIndexed { index, stage ->
+            doneBefore.add(done)
+            if (stage.ways.isEmpty()) return@forEachIndexed
+            stage.ways.forEach { way ->
+                crafts(way).flatMap(::usedUp).groupBy { it }.filterValues { it.size > 1 }.keys.forEach { id ->
+                    errors.add("Etappe ${index + 1}: „${plot.label(id)}“ kann nur einmal verbraucht werden")
+                }
+            }
+            stage.ways.map { way -> crafts(way).flatMap(::usedUp).toSet() }.reduce { a, b -> a intersect b }
+                .forEach { usedUpAt.putIfAbsent(it, index) }
+            done = done + stage.ways.map { way -> way.blocks.map { it.key }.toSet() }.reduce { a, b -> a intersect b }
+        }
+
+        fun needs(block: Block, item: String, doneKeys: Set<String>): Boolean {
+            if (block.key in doneKeys) return false
+            return when (block) {
+                is Block.Use -> block.itemId == item
+                is Block.Craft -> plot.recipe(block.recipeId)?.let { item in it.inputs || it.toolId == item } == true
+                else -> false
+            }
+        }
+
+        plot.stages.forEachIndexed { index, stage ->
+            if (stage.ways.isEmpty()) return@forEachIndexed
+            usedUpAt.filterValues { it < index }.forEach { (item, at) ->
+                if (stage.ways.all { way -> way.blocks.any { needs(it, item, doneBefore[index]) } }) {
+                    errors.add(
+                        "„${plot.label(item)}“ wird in Etappe ${at + 1} verbraucht, Etappe ${index + 1} braucht es danach noch"
+                    )
+                }
+            }
+        }
+
+        plot.locks.forEach { lock ->
+            if (plot.stages.any { stage -> stage.rewards.any { it is Reward.OpenLock && it.targetId == lock.id } }) return@forEach
+            val first = plot.stages.indexOfFirst { stage ->
+                stage.ways.any { way -> way.blocks.any { block -> refsOf(plot, block).any { it == lock.id || it in lock.content } } }
+            }
+            if (first < 0) return@forEach
+            usedUpAt.filterValues { it < first }.forEach { (item, at) ->
+                if (lock.opener.any { needs(it, item, doneBefore[first]) }) {
+                    errors.add("Schloss „${lock.name.ifBlank { lock.id }}“ braucht „${plot.label(item)}“, das in Etappe ${at + 1} verbraucht wird")
+                }
+            }
+        }
+    }
+
+    /** The plan ids a block refers to; crafting refers to the recipe's inputs, tool and result. */
+    private fun refsOf(plot: Plot, block: Block): List<String> = when (block) {
+        is Block.Craft -> plot.recipe(block.recipeId)?.let { it.inputs + listOfNotNull(it.toolId, it.outputId) }.orEmpty()
+        else -> block.refs()
     }
 
     private fun satisfiable(plot: Plot, block: Block, reached: Set<String>): Boolean = missingFor(plot, block, reached).isEmpty()

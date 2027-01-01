@@ -148,7 +148,8 @@ object StorySynthApi {
         )
         appendLine(
             "- rezepte: genau 2 verschiedene zutaten → 1 ergebnis (ein Gegenstand, der ein Rätsel löst); werkzeug: ein " +
-                "Gegenstand, der dafür nötig ist und erhalten bleibt, sonst null."
+                "Gegenstand, der dafür nötig ist und erhalten bleibt, sonst null. Zutaten werden verbraucht, außer sie " +
+                "haben die rolle werkzeug – was verbraucht ist, braucht keine spätere Etappe mehr."
         )
         appendLine(
             "- geheimnisse: 1-${PlotValidator.MAX_SECRETS} optionale Nebenrätsel mit eigenem Schloss (schloss = dessen id), " +
