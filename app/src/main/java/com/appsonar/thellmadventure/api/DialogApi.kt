@@ -6,6 +6,7 @@ import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.Effect
 import com.appsonar.thellmadventure.game.StateDigest
 import com.appsonar.thellmadventure.gen.ContentValidator
+import com.appsonar.thellmadventure.gen.PlayerText
 import com.appsonar.thellmadventure.gen.WhitelistCatalog
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Limits
@@ -51,6 +52,7 @@ object DialogApi {
             appendLine("REGELN:")
             appendLine("- sag: was die Figur sagt (1-3 Sätze, in ihrer Stimme).")
             appendLine("- optionen: 2-4 Antworten AUS SICHT DES SPIELERS, aus denen er wählt.")
+            appendLine("- sag und optionen nennen Figuren, Orte und Dinge beim Namen, nie mit ihrer ID.")
             appendLine("- effekte: nur IDs aus dieser Liste (leer, wenn nichts passiert): ${allowed.joinToString(", ")}")
             appendLine("  fakt:<text> für einen knappen Merksatz ist immer erlaubt.")
             if (mayCreate) {
@@ -117,11 +119,11 @@ object DialogApi {
         allowed: Set<String>,
         mayCreate: Boolean,
     ): Turn {
-        val say = json.optString("sag").ifBlank { "…" }.take(400)
+        val say = PlayerText.withoutIds(json.optString("sag")).ifBlank { "…" }.take(400)
         val options = mutableListOf<String>()
         json.optJSONArray("optionen")?.let { arr ->
             for (i in 0 until minOf(arr.length(), 4)) {
-                arr.optString(i).takeIf { it.isNotBlank() }?.let { options.add(it.take(120)) }
+                PlayerText.withoutIds(arr.optString(i)).takeIf { it.isNotBlank() }?.let { options.add(it.take(120)) }
             }
         }
         if (options.isEmpty()) options.add("Verstehe.")

@@ -4,6 +4,7 @@ import android.content.Context
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.Effect
 import com.appsonar.thellmadventure.game.StateDigest
+import com.appsonar.thellmadventure.gen.PlayerText
 import com.appsonar.thellmadventure.gen.WhitelistCatalog
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Prop
@@ -50,6 +51,7 @@ object MutationApi {
             appendLine()
             appendLine("REGELN:")
             appendLine("- text: 1-2 Sätze, was geschieht (auch bei Misserfolg atmosphärisch).")
+            appendLine("- text nennt Figuren, Orte und Dinge beim Namen, nie mit ihrer ID.")
             appendLine("- effekte: nur IDs aus dieser Liste (leer erlaubt): ${allowed.joinToString(", ")}")
             append("  fakt:<text> für einen Merksatz ist immer erlaubt. Bleib im Rahmen der Story.")
         }
@@ -62,7 +64,7 @@ object MutationApi {
         val raw = LlmClient.chat(context, system, turns, maxTokens = 1024, schema = Schemas.mutation())
         val json = LlmClient.extractJson(raw)
 
-        val text = json.optString("text").ifBlank { "Nichts geschieht." }.take(300)
+        val text = PlayerText.withoutIds(json.optString("text")).ifBlank { "Nichts geschieht." }.take(300)
         val success = json.optBoolean("erfolg", false)
         val reported = mutableListOf<String>()
         json.optJSONArray("effekte")?.let { arr ->

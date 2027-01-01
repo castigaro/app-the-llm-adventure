@@ -3,6 +3,7 @@ package com.appsonar.thellmadventure.api
 import android.content.Context
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.gen.ContentValidator
+import com.appsonar.thellmadventure.gen.PlayerText
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Recipe
 import org.json.JSONObject
@@ -52,6 +53,7 @@ object CraftApi {
             appendLine("REGELN:")
             appendLine("- Nur verbinden, was in DIESER Welt plausibel ein neues, nützliches Ding ergibt.")
             appendLine("- item: der neue Gegenstand (name, beschreibung, icon aus dem Katalog).")
+            appendLine("- text nennt Dinge beim Namen, nie mit ihrer ID.")
             append("- Im Zweifel ergebnis=unmoeglich mit einem kurzen, atmosphärischen text.")
         }
         val ingredients = inputs.joinToString(", ") { "${it.name} (${it.id})" }
@@ -60,7 +62,7 @@ object CraftApi {
         val json = LlmClient.extractJson(raw)
 
         val success = json.optString("ergebnis").equals("neu", ignoreCase = true)
-        val text = json.optString("text").ifBlank {
+        val text = PlayerText.withoutIds(json.optString("text")).ifBlank {
             if (success) "Die Teile fügen sich zusammen." else "Das passt nicht zusammen."
         }.take(200)
 
