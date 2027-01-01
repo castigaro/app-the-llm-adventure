@@ -34,6 +34,22 @@ object AppSettings {
         prefs(context).edit().putBoolean("sfxEnabled", enabled).apply()
     }
 
+    /** Lautstärke von Effekten, Schritten und Umgebung. */
+    fun sfxVolume(context: Context): Float =
+        prefs(context).getFloat("sfxVolume", 0.60f)
+
+    fun setSfxVolume(context: Context, volume: Float) {
+        prefs(context).edit().putFloat("sfxVolume", volume.coerceIn(0f, 1f)).apply()
+    }
+
+    /** Sparsame Darstellung ohne Lichtstimmung, Teilchen und Ruhebewegung. */
+    fun isSimpleGraphics(context: Context): Boolean =
+        prefs(context).getBoolean("simpleGraphics", false)
+
+    fun setSimpleGraphics(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("simpleGraphics", enabled).apply()
+    }
+
     /** Vorlesen (TTS) von Dialogen, Kommentaren und Spielstart-Texten. */
     fun isTtsEnabled(context: Context): Boolean =
         prefs(context).getBoolean("ttsEnabled", true)

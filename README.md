@@ -24,7 +24,9 @@ Spielsession fest bleibt.
 - **Isometrischer Renderer mit Kamera** — Räume dürfen größer als das Display
   sein und werden gescrollt (Ein-Finger-Ziehen schwenkt, ⌖ zentriert).
   Alles ist prozedural gezeichnet, ohne Grafik-Assets, damit die KI Inhalte
-  als reine Daten erschaffen kann.
+  als reine Daten erschaffen kann. Räume haben Material, Lichtquellen und
+  Schatten; draußen liegt Nebel über dem, was es noch nicht gibt. „Einfache
+  Grafik" in den Spiel-Einstellungen spart Akku auf älteren Geräten.
 - **Zwei Sicherheitskanäle** — die KI darf (a) nur vorab freigegebene,
   zustandsgeprüfte Effekte auslösen (Whitelist) und (b) neue Inhalte nur als
   streng gegen ein festes Vokabular validiertes, in den Rahmen geklemmtes
@@ -36,8 +38,11 @@ Spielsession fest bleibt.
   gehalten, damit die KI tokensparend darauf zugreifen und sich merken kann,
   was es schon gibt.
 - **Musik je Raum** — sanfte, datengetriebene „MIDI"-Schleifen; eingebaute
-  Melodien plus solche, die die KI zur Laufzeit komponiert. In den
-  Spiel-Einstellungen abschaltbar.
+  Melodien plus solche, die die KI zur Laufzeit komponiert. Ein kleiner Synth
+  arrangiert sie in Stereo mit Saiten, Flöte, Glocken und Hall.
+- **Geräusche je Ort** — Feuer, Wasser, Wind, Vögel oder Grillen, lauter aus
+  der Nähe; Schritte klingen nach dem Boden. Auch das ist berechnet, ohne
+  Audio-Dateien. Lautstärken getrennt einstellbar.
 - **Getrennte Menüs** — App-Menü (Provider/API-Key, Update) auf dem
   Startbildschirm, Spielmenü (Speichern, Als neue Geschichte sichern,
   Spiel-Einstellungen, Vollbild) im laufenden Spiel.
@@ -84,8 +89,10 @@ Entwicklungs-Cockpit oder direkt:
 Geprüft werden u. a. die isometrische Mathematik, die Pfadfindung, der
 Content-Validator (Clamps, Rücktür-Erzwingung, Begehbarkeit), die
 Effekt-Whitelist, der kompakte Zustands-Digest, die API-Anbindung (mit
-MockWebServer), das Crafting (Cache/Unmöglich), die Persistenz und die
-deterministische Melodie-Synthese.
+MockWebServer), das Crafting (Cache/Unmöglich), die Persistenz, die
+Klang-Synthese (Stimmung, nahtlose Schleifen, Überblenden) und — mit Androids
+echter Grafikbibliothek — dass jede Requisite, Figur, Farbstimmung und jeder
+Baustil gezeichnet wird.
 
 ## Lizenz
 

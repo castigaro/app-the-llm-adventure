@@ -15,7 +15,7 @@ object FrameGate {
         /** Volle Bildrate: Spieler läuft, Kamera zieht nach oder Geste aktiv. */
         VSYNC,
 
-        /** Gemächlicher Takt (~8 fps) für sichtbares Geschimmer und Wasser. */
+        /** Gemächlicher Takt (~10 fps) für Atmen, Feuer, Wasser und Nebel. */
         AMBIENT,
 
         /** Stillstand: kein Selbst-Invalidieren, nächster Frame kommt von außen. */
@@ -30,7 +30,7 @@ object FrameGate {
 
     /**
      * true, wenn der PropPainter diese Requisite zeitgetrieben animiert
-     * (Glut, Flamme, Blinken, Pulsieren) oder ein Gegenstands-Funkeln zeigt —
+     * (Glut, Flamme, Blinken, Pendeln) oder ein Gegenstands-Funkeln zeigt —
      * nur solche Requisiten halten den Ambient-Takt wach.
      */
     fun propAnimiert(prop: Prop): Boolean {
@@ -39,7 +39,9 @@ object FrameGate {
             PropType.OFEN, PropType.KAMIN, PropType.TERMINAL, PropType.KONSOLE ->
                 prop.states["an"] == true
             PropType.LAMPE -> prop.states["an"] != false // leuchtet standardmäßig
-            PropType.KRISTALL -> true // pulsiert immer
+            // Pulsiert, pendelt, brodelt oder wiegt sich immer
+            PropType.KRISTALL, PropType.ALTAR, PropType.UHR, PropType.KESSEL,
+            PropType.BRUNNEN, PropType.PFLANZE -> true
             else -> false
         }
     }
