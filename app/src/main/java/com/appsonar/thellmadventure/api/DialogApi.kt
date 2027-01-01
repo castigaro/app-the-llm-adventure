@@ -1,9 +1,12 @@
 package com.appsonar.thellmadventure.api
 
 import android.content.Context
+import com.appsonar.thellmadventure.data.CachedTurn
 import com.appsonar.thellmadventure.data.DialogMessage
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.Effect
+import com.appsonar.thellmadventure.game.PlotEngine
+import com.appsonar.thellmadventure.game.PlotNames
 import com.appsonar.thellmadventure.game.PlotPlacer
 import com.appsonar.thellmadventure.game.StateDigest
 import com.appsonar.thellmadventure.gen.ContentValidator
@@ -22,6 +25,11 @@ import org.json.JSONObject
  * whitelist and optionally create ONE new item – both strictly filtered.
  * This keeps the conversation lively without endangering the game
  * logic.
+ *
+ * A figure of the plot knows what it may reveal now (its hint's stage has
+ * been reached) and reveals it through the effect `wissen:<id>`. The same
+ * choice in the same stage gets the same answer from the save's cache, and
+ * only the last [HISTORY_SENT] history entries go to the AI.
  */
 object DialogApi {
 
@@ -37,6 +45,20 @@ object DialogApi {
      * (the character opens), otherwise the answer chosen by the player.
      */
     fun turn(context: Context, save: GameSave, npc: Npc, chosenOption: String?): Turn {
+        val cacheKey = cacheKey(save, npc, chosenOption)
+        val knowledge = PlotEngine.figureKnowledge(save, npc.id)
+        save.dialogCache[cacheKey]?.let { cached ->
+            // Its world effects were applied the first time; revealing knowledge again is harmless.
+            var learned = cached.knowledge
+            // A conversation served from the cache still counts for the fallback.
+            if (knowledge != null && chosenOption != null && knowledge.revealable.isNotEmpty() && learned.isEmpty() &&
+                PlotEngine.noteTalk(save, npc.id, revealed = false)
+            ) {
+                learned = listOf(knowledge.revealable.first().id)
+                save.dialogCache[cacheKey] = CachedTurn(cached.say, cached.options, learned)
+            }
+            return Turn(cached.say, cached.options, learned.map { Effect.LearnKnowledge(it, npc.name) })
+        }
         val allowed = WhitelistCatalog.forDialog(save, npc)
         val mayCreate = mayCreate(save, npc)
 
@@ -62,12 +84,14 @@ object DialogApi {
                         "zur Rolle passenden Gegenstand geben. Nur wenn es die Szene wirklich verlangt."
                 )
             }
+            appendLine(MUTE_RULE)
+            knowledge?.let { appendLine(knowledgeRules(save, it)) }
             append("Bleib im Rahmen der Story. Erfinde nichts, was der Spielwelt widerspricht.")
         }
 
         val turns = buildTurns(save, npc, chosenOption)
         val raw = LlmClient.chat(context, system, turns, maxTokens = 1024, schema = Schemas.dialog())
-        val turn = try {
+        val parsed = try {
             parse(LlmClient.extractJson(raw), save, npc, allowed.toSet(), mayCreate)
         } catch (e: Exception) {
             if (e is LlmClient.ApiException && !e.message.orEmpty().startsWith("Antwort nicht lesbar")) throw e
@@ -82,10 +106,65 @@ object DialogApi {
             val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 1024, schema = Schemas.dialog())
             parse(LlmClient.extractJson(raw2), save, npc, allowed.toSet(), mayCreate)
         }
-        // A real exchange (the player asked something) lets a hint source reveal its knowledge.
-        if (chosenOption == null) return turn
-        return Turn(turn.say, turn.options, turn.effects + Effect.Contact(npc.id))
+        var effects = parsed.effects
+        // Safety net: a knowledge holder that stays silent for several questions lets its knowledge through.
+        if (knowledge != null && chosenOption != null && knowledge.revealable.isNotEmpty()) {
+            val revealed = effects.any { it is Effect.LearnKnowledge }
+            if (PlotEngine.noteTalk(save, npc.id, revealed)) {
+                effects = effects + Effect.LearnKnowledge(knowledge.revealable.first().id, npc.name)
+            }
+        }
+        save.dialogCache[cacheKey] = CachedTurn(
+            parsed.say,
+            parsed.options,
+            effects.filterIsInstance<Effect.LearnKnowledge>().map { it.knowledgeId },
+        )
+        return Turn(parsed.say, parsed.options, effects)
     }
+
+    /**
+     * The cache key: figure, stage, the normalised choice and – after the
+     * opening – a short hash of the figure's previous line, so a generic
+     * choice does not get an answer that followed a different line.
+     */
+    private fun cacheKey(save: GameSave, npc: Npc, chosenOption: String?): String {
+        val base = "${npc.id}|${save.world.plot?.progress?.stageIndex ?: 0}|${PlotNames.normalize(chosenOption.orEmpty())}"
+        if (chosenOption == null) return base
+        val previous = save.historyFor(npc.id).lastOrNull { it.role == DialogMessage.ROLE_NPC }?.text.orEmpty()
+        return "$base|${Integer.toHexString(previous.hashCode())}"
+    }
+
+    /** What a plot figure may reveal now, what it revealed, and how far it may steer. */
+    private fun knowledgeRules(save: GameSave, knowledge: PlotEngine.FigureKnowledge): String = buildString {
+        appendLine("ROTER FADEN – DEIN WISSEN (du bist darin „${knowledge.figure.name}“):")
+        if (knowledge.revealable.isEmpty()) {
+            appendLine("- Verraten kannst du gerade nichts Neues.")
+        } else {
+            knowledge.revealable.forEach { element ->
+                appendLine(
+                    "- Verraten darfst du jetzt: ${element.id} „${element.name}“: ${element.description.take(200)} " +
+                        "Sagst du es in sag wirklich, setze den Effekt wissen:${element.id}."
+                )
+            }
+        }
+        if (knowledge.revealed.isNotEmpty()) {
+            appendLine("- Der Spieler weiß von dir schon: " + knowledge.revealed.joinToString("; ") { "„${it.name}“" } + " – wiederhole es nur, wenn er fragt.")
+        }
+        if (knowledge.holdsMore) appendLine("- Du weißt noch mehr, doch dafür ist es zu früh: deute nichts davon an.")
+        val goal = save.world.plot?.currentStage()?.goal
+        append(
+            "- Lenke behutsam zur aktuellen Etappe" + (goal?.let { " („$it“)" } ?: "") +
+                "; nichts über spätere Etappen, keine Lösung rundheraus."
+        )
+    }
+
+    /** Whether a figure speaks is the AI's reading of its card; the rule is always there. */
+    internal const val MUTE_RULE =
+        "- Ist die Figur laut Karte stumm oder ein Tier, beschreibt sag in der dritten Person ihre Gesten, " +
+            "Blicke und Laute (z. B. „Sie nickt und deutet zum Turm.“), nie nur „…“; alle anderen sprechen."
+
+    /** History entries sent to the AI; the stored history stays complete for the player. */
+    const val HISTORY_SENT = 12
 
     /**
      * Builds the dialogue turns. Important: the sequence must start AND end
@@ -95,7 +174,8 @@ object DialogApi {
      * HTTP 400 ("does not support assistant prefill").
      */
     private fun buildTurns(save: GameSave, npc: Npc, chosenOption: String?): List<LlmClient.Turn> {
-        val history = save.historyFor(npc.id)
+        // Only the recent past, starting with the figure, so that user and assistant still alternate.
+        val history = save.historyFor(npc.id).takeLast(HISTORY_SENT).dropWhile { it.role == DialogMessage.ROLE_PLAYER }
         val turns = mutableListOf<LlmClient.Turn>()
         turns.add(LlmClient.Turn(LlmClient.Turn.ROLE_USER, "(Der Spieler tritt heran.)"))
         history.forEach { msg ->
@@ -155,7 +235,7 @@ object DialogApi {
         }
         val normalized = reported.map { if (it.trim() == "erhalte:NEU") "erhalte:${newItemId ?: "-"}" else it }
 
-        val effects = WhitelistCatalog.resolve(save, normalized, allowed, newItemId)
+        val effects = WhitelistCatalog.resolve(save, normalized, allowed, newItemId, source = npc.name)
         return Turn(say, options, effects)
     }
 

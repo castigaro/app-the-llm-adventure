@@ -134,6 +134,7 @@ object StoryTemplates {
         val copy = GameSave.fromJson(save.toJson())
         PlotEngine.resetForReplay(copy)
         copy.dialogHistories.clear()
+        copy.dialogCache.clear()
         copy.playtimeMs = 0L
         copy.finished = false
         val room = copy.world.room(copy.roomId)

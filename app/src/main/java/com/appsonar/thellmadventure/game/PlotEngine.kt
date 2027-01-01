@@ -27,10 +27,10 @@ import com.appsonar.thellmadventure.world.WorldState
  * A block matches a world thing by its binding; while an element is unbound
  * its name is compared (see [PlotNames]) and a match binds it.
  *
- * Knowledge: [Observation.Learned] is the entry for a later `wissen:<id>`
- * effect. Until then a hint source reveals its knowledge when the player
- * engages it – talks to the figure, handles the object, owns the item – as
- * long as the hint's stage has been reached.
+ * Knowledge comes only from sources whose hint stage has been reached: a
+ * figure reveals it in dialogue through the `wissen:<id>` effect
+ * ([Observation.Learned]), an object when the player handles it, an item
+ * when the player owns it. Who or what taught it is kept for the diary.
  */
 object PlotEngine {
 
@@ -45,8 +45,8 @@ object PlotEngine {
         /** The player engaged figure or prop [entityId]. */
         class Met(val entityId: String) : Observation()
 
-        /** The player learned plan knowledge [knowledgeId]. */
-        class Learned(val knowledgeId: String) : Observation()
+        /** The player learned plan knowledge [knowledgeId] from [source] (a name for the diary). */
+        class Learned(val knowledgeId: String, val source: String = "") : Observation()
     }
 
     /** A way of the current stage with the fulfilment of each block. */
@@ -90,7 +90,7 @@ object PlotEngine {
                 }
             }
             is Observation.Met -> contact(save, plot, observation.entityId)
-            is Observation.Learned -> learn(save, plot, observation.knowledgeId)
+            is Observation.Learned -> learn(save, plot, observation.knowledgeId, observation.source)
             null -> Unit
         }
         settle(save, plot)
@@ -182,10 +182,15 @@ object PlotEngine {
             opened.clear()
             revealed.clear()
             granted.clear()
+            sources.clear()
+            talks.clear()
         }
         plot.notices.clear()
         plot.bindings.entries.removeAll { !save.world.exists(it.value) }
-        plot.start.filter { plot.element(it)?.kind == ElementKind.KNOWLEDGE }.forEach { plot.progress.learned.add(it) }
+        plot.start.filter { plot.element(it)?.kind == ElementKind.KNOWLEDGE }.forEach {
+            plot.progress.learned.add(it)
+            plot.progress.sources[it] = START_SOURCE
+        }
         plot.locks.forEach { lock ->
             val bound = plot.bindings[lock.id] ?: return@forEach
             val behind = PlotPlacer.roomBehind(world, bound)
@@ -203,9 +208,13 @@ object PlotEngine {
     private fun keepOpen(save: GameSave, plot: Plot, lock: Lock, behind: com.appsonar.thellmadventure.world.Room) {
         plot.progress.opened.add(lock.id)
         lock.opener.forEach { plot.progress.fulfilled.add(it.key) }
+        plot.allBlocks().filterIsInstance<Block.Use>().filter { it.targetId == lock.id }.forEach { plot.progress.fulfilled.add(it.key) }
         lock.content.forEach { id ->
             when (plot.element(id)?.kind) {
-                ElementKind.KNOWLEDGE -> plot.progress.learned.add(id)
+                ElementKind.KNOWLEDGE -> {
+                    plot.progress.learned.add(id)
+                    plot.progress.sources[id] = lock.name
+                }
                 ElementKind.PLACE -> plot.progress.revealed.add(id)
                 ElementKind.ITEM -> if (id != plot.finale.goalId && PlotPlacer.needsPlacement(save.world, plot, id)) {
                     PlotPlacer.putItemIn(save, plot, id, PlotPlacer.Place.InRoom(behind))
@@ -214,6 +223,85 @@ object PlotEngine {
             }
         }
     }
+
+    /** What plot figure [figure] may say now: knowledge it can reveal, and what the player already knows from it. */
+    class FigureKnowledge(
+        val figure: PlotElement,
+        val revealable: List<PlotElement>,
+        val revealed: List<PlotElement>,
+        /** It knows more, but not for this stage yet. */
+        val holdsMore: Boolean,
+    )
+
+    /** The plot knowledge of the figure bound to npc [npcId], or null if it is no plot figure. */
+    fun figureKnowledge(save: GameSave, npcId: String): FigureKnowledge? {
+        val plot = save.world.plot ?: return null
+        val figure = plot.elements.firstOrNull { it.kind == ElementKind.CHARACTER && plot.bindings[it.id] == npcId } ?: return null
+        val own = plot.stages.flatMap { it.hints }.filter { it.sourceId == figure.id }
+        val active = activeHints(plot).filter { it.sourceId == figure.id }.map { it.knowledgeId }.toSet()
+        val learned = plot.progress.learned
+        return FigureKnowledge(
+            figure = figure,
+            revealable = active.filter { it !in learned }.mapNotNull(plot::element),
+            revealed = own.map { it.knowledgeId }.distinct().filter { it in learned }.mapNotNull(plot::element),
+            holdsMore = own.any { it.knowledgeId !in active && it.knowledgeId !in learned },
+        )
+    }
+
+    /** Knowledge that handling prop [propId] reveals now (a bound object hint source of a reached stage). */
+    fun revealsAt(save: GameSave, propId: String): List<PlotElement> {
+        val plot = save.world.plot ?: return emptyList()
+        return activeHints(plot)
+            .filter { plot.element(it.sourceId)?.kind == ElementKind.OBJECT && plot.bindings[it.sourceId] == propId }
+            .map { it.knowledgeId }.distinct()
+            .filter { it !in plot.progress.learned }
+            .mapNotNull(plot::element)
+    }
+
+    /**
+     * The planned use of item [itemId] on prop [propId]: an open `benutze:`
+     * step of the current or a later stage, or of a lock's opener – the
+     * engine decides its success, the AI only narrates it. Null if unplanned.
+     */
+    fun plannedUse(save: GameSave, itemId: String, propId: String): Block.Use? {
+        val plot = save.world.plot ?: return null
+        val world = save.world
+        val stageBlocks = plot.stages.drop(plot.progress.stageIndex).flatMap { stage -> stage.ways.flatMap { it.blocks } }
+        val openerBlocks = plot.locks.filter { it.id !in plot.progress.opened }.flatMap { it.opener }
+        return (stageBlocks + openerBlocks).filterIsInstance<Block.Use>()
+            .filter { it.key !in plot.progress.fulfilled }
+            .firstOrNull { matchesItem(world, plot, it.itemId, itemId) && matchesTarget(world, plot, it.targetId, propId) }
+    }
+
+    /**
+     * Counts a player turn with a figure that had knowledge to reveal but did
+     * not reveal it; true once the player asked often enough that the engine
+     * lets the figure's knowledge through itself. A revealing turn resets it.
+     */
+    fun noteTalk(save: GameSave, npcId: String, revealed: Boolean): Boolean {
+        val plot = save.world.plot ?: return false
+        // Counted per figure and per set of knowledge it may reveal: new knowledge starts from zero.
+        val pending = figureKnowledge(save, npcId)?.revealable?.joinToString(",") { it.id }.orEmpty()
+        val key = "$npcId|$pending"
+        plot.progress.talks.keys.removeAll { it.startsWith("$npcId|") && it != key }
+        if (revealed) {
+            plot.progress.talks.remove(key)
+            return false
+        }
+        val count = (plot.progress.talks[key] ?: 0) + 1
+        if (count >= TALKS_BEFORE_FALLBACK) {
+            plot.progress.talks.remove(key)
+            return true
+        }
+        plot.progress.talks[key] = count
+        return false
+    }
+
+    /** Player turns with a silent knowledge holder before the engine reveals its knowledge. */
+    const val TALKS_BEFORE_FALLBACK = 3
+
+    /** Source name of knowledge the player had from the start. */
+    const val START_SOURCE = "Von Anfang an"
 
     /** Messages for the player since the last call. */
     fun drainNotices(save: GameSave): List<PlotNotice> {
@@ -269,7 +357,7 @@ object PlotEngine {
         activeHints(plot).forEach { hint ->
             if (hint.knowledgeId in plot.progress.learned) return@forEach
             if (plot.element(hint.sourceId)?.kind != ElementKind.ITEM) return@forEach
-            if (inventory.any { matchesItem(world, plot, hint.sourceId, it.id) }) learn(save, plot, hint.knowledgeId)
+            inventory.firstOrNull { matchesItem(world, plot, hint.sourceId, it.id) }?.let { learn(save, plot, hint.knowledgeId, it.name) }
         }
     }
 
@@ -286,7 +374,7 @@ object PlotEngine {
                 is Reward.OpenLock -> plot.lock(reward.targetId)?.let { open(save, plot, it) }
                 is Reward.GiveItem -> grant(save, plot, reward.targetId)
                 is Reward.RevealPlace -> reveal(save, plot, reward.targetId)
-                is Reward.TeachKnowledge -> learn(save, plot, reward.targetId)
+                is Reward.TeachKnowledge -> learn(save, plot, reward.targetId, stage.title)
             }
         }
     }
@@ -303,6 +391,8 @@ object PlotEngine {
     private fun open(save: GameSave, plot: Plot, lock: Lock) {
         if (!plot.progress.opened.add(lock.id)) return
         val world = save.world
+        // However it opened: a step "use something on this lock" is done now.
+        plot.allBlocks().filterIsInstance<Block.Use>().filter { it.targetId == lock.id }.forEach { plot.progress.fulfilled.add(it.key) }
         world.addFact("„${lock.name}“ ist geöffnet")
         plot.notices.add(PlotNotice.LockOpened(lock.name))
         val bound = plot.bindings[lock.id]
@@ -315,7 +405,7 @@ object PlotEngine {
         val behind = (building?.targetRoomId ?: door?.targetRoomId)?.let(world::room)
         lock.content.forEach { id ->
             when (plot.element(id)?.kind) {
-                ElementKind.KNOWLEDGE -> learn(save, plot, id)
+                ElementKind.KNOWLEDGE -> learn(save, plot, id, lock.name)
                 ElementKind.PLACE -> {
                     reveal(save, plot, id)
                     if (behind != null && id !in plot.bindings) plot.bindings[id] = behind.id
@@ -360,9 +450,10 @@ object PlotEngine {
         plot.notices.add(PlotNotice.ItemGranted(item.id))
     }
 
-    private fun learn(save: GameSave, plot: Plot, knowledgeId: String) {
+    private fun learn(save: GameSave, plot: Plot, knowledgeId: String, source: String) {
         val element = plot.element(knowledgeId)?.takeIf { it.kind == ElementKind.KNOWLEDGE } ?: return
         if (!plot.progress.learned.add(knowledgeId)) return
+        if (source.isNotBlank()) plot.progress.sources[knowledgeId] = source
         save.world.addFact("Spieler weiß nun: ${element.name}")
         plot.notices.add(PlotNotice.KnowledgeLearned(element.name))
     }
@@ -373,11 +464,12 @@ object PlotEngine {
         save.world.addFact("Der Ort „${element.name}“ ist nun bekannt")
     }
 
-    /** A hint source the player engaged reveals its knowledge. */
+    /** An object the player engaged reveals its knowledge; figures speak through `wissen:` instead. */
     private fun contact(save: GameSave, plot: Plot, entityId: String) {
         activeHints(plot).forEach { hint ->
+            if (plot.element(hint.sourceId)?.kind == ElementKind.CHARACTER) return@forEach
             if (hint.knowledgeId !in plot.progress.learned && matchesTarget(save.world, plot, hint.sourceId, entityId)) {
-                learn(save, plot, hint.knowledgeId)
+                learn(save, plot, hint.knowledgeId, worldName(save.world, entityId).orEmpty())
             }
         }
     }

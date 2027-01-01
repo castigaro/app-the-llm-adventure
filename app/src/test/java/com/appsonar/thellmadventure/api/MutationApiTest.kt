@@ -7,6 +7,7 @@ import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.Effect
 import com.appsonar.thellmadventure.game.GameEngine
 import com.appsonar.thellmadventure.world.ElementKind
+import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Hint
 import com.appsonar.thellmadventure.world.Plot
 import com.appsonar.thellmadventure.world.PlotElement
@@ -90,15 +91,13 @@ class MutationApiTest {
         val res = MutationApi.interact(context, save, room.id, prop, withItem = null)
 
         assertTrue(res.success)
-        assertEquals(2, res.effects.filterNot { it is Effect.Contact }.size)
+        assertEquals(2, res.effects.size)
         assertTrue(res.effects.any { it is Effect.SetPropState })
         assertTrue(res.effects.any { it is Effect.AddFact })
-        // The plot learns that the prop was handled.
-        assertTrue(res.effects.any { it is Effect.Contact && it.entityId == prop.id })
     }
 
     @Test
-    fun `a cached interaction still lets a later hint source speak`() {
+    fun `a hint-source prop reveals from its stage on and the narration is told what`() {
         val (save, room, prop) = saveWithProp()
         val base = PlotFixtures.plot()
         // The chest reveals the signal, but only from stage 2 on.
@@ -108,19 +107,27 @@ class MutationApiTest {
         save.world.plot = Plot(
             base.elements + PlotElement("X2", ElementKind.OBJECT, "Kiste", "Eine alte Kiste."),
             base.locks, base.recipes, stages, base.secrets, base.finale, base.start,
-        )
+        ).also { it.bindings["X2"] = prop.id }
         server.enqueue(anthropic(response(true)))
+        server.enqueue(anthropic(response(false)))
 
-        GameEngine.apply(save, MutationApi.interact(context, save, room.id, prop, withItem = null).effects)
+        val early = MutationApi.interact(context, save, room.id, prop, withItem = null)
+        GameEngine.apply(save, early.effects)
         assertFalse("W1" in save.world.plot!!.progress.learned)
+        assertTrue(early.effects.none { it is Effect.Contact })
 
+        // At stage 2 the engine has something new to say: no cache, the prompt names the knowledge.
         save.world.plot!!.progress.stageIndex = 1
         val again = MutationApi.interact(context, save, room.id, prop, withItem = null)
         GameEngine.apply(save, again.effects)
 
-        assertTrue(again.cached)
-        assertEquals(1, server.requestCount)
+        assertFalse(again.cached)
+        assertTrue("the engine decides, not the AI", again.success)
+        server.takeRequest()
+        val prompt = JSONObject(server.takeRequest().body.readUtf8()).getString("system")
+        assertTrue(prompt, "DABEI ERFÄHRT DER SPIELER" in prompt && "„Signalfolge“" in prompt)
         assertTrue("W1" in save.world.plot!!.progress.learned)
+        assertEquals("Kiste", save.world.plot!!.progress.sources["W1"])
     }
 
     @Test
@@ -137,16 +144,50 @@ class MutationApiTest {
     }
 
     @Test
-    fun `a successful use with an item is reported to the plot`() {
+    fun `a planned use is decided by the engine and the AI only narrates it`() {
         val (save, room, prop) = saveWithProp()
-        val key = com.appsonar.thellmadventure.world.Item(save.world.nextId("i"), "Schlüssel")
-        save.world.addItem(key)
-        server.enqueue(anthropic(response(true)))
+        val filled = Item(save.world.nextId("i"), "Gefüllte Laterne", holder = Item.HOLDER_INVENTORY).also(save.world::addItem)
+        save.world.plot = PlotFixtures.plot().also {
+            it.bindings["G5"] = filled.id
+            it.bindings["X1"] = prop.id
+            it.progress.stageIndex = 2
+        }
+        // The AI says no and wants to use the lantern up – neither counts.
+        server.enqueue(anthropic(response(false, "verbrauche:${filled.id}", "zustand:${prop.id}.an=an")))
 
-        val res = MutationApi.interact(context, save, room.id, prop, withItem = key)
+        val res = MutationApi.interact(context, save, room.id, prop, withItem = filled)
 
-        val use = res.effects.filterIsInstance<Effect.UseItemOn>().single()
-        assertEquals(key.id to prop.id, use.itemId to use.targetId)
+        assertTrue(res.success)
+        assertEquals(filled.id to prop.id, res.effects.filterIsInstance<Effect.UseItemOn>().single().let { it.itemId to it.targetId })
+        assertTrue(res.effects.none { it is Effect.ConsumeItem })
+        assertTrue(res.effects.any { it is Effect.SetPropState })
+        val prompt = JSONObject(server.takeRequest().body.readUtf8()).getString("system")
+        assertTrue(prompt, "AUSGANG (vom Spiel entschieden): Diese Verwendung gelingt" in prompt)
+        GameEngine.apply(save, res.effects)
+        assertTrue("use:G5@X1" in save.world.plot!!.progress.fulfilled)
+    }
+
+    @Test
+    fun `an unplanned use makes no progress and creates no items`() {
+        val (save, room, prop) = saveWithProp()
+        val inside = Item(save.world.nextId("i"), "Münze", holder = Item.holderProp(prop.id)).also(save.world::addItem)
+        prop.itemId = inside.id
+        val stone = Item(save.world.nextId("i"), "Kiesel", holder = Item.HOLDER_INVENTORY).also(save.world::addItem)
+        save.world.plot = PlotFixtures.plot()
+        server.enqueue(anthropic(response(
+            true,
+            "zustand:${prop.id}.an=an", "nimm:${inside.id}", "verbrauche:${stone.id}",
+            "erhalte:i99", "wissen:W1", "zustand:${prop.id}.verschlossen=an",
+        )))
+
+        val res = MutationApi.interact(context, save, room.id, prop, withItem = stone)
+
+        assertEquals(listOf(Effect.SetPropState::class), res.effects.map { it::class })
+        val prompt = JSONObject(server.takeRequest().body.readUtf8()).getString("system")
+        assertTrue(prompt, "kein Schritt des roten Fadens" in prompt)
+        GameEngine.apply(save, res.effects)
+        assertTrue(save.world.plot!!.progress.fulfilled.isEmpty() && save.world.plot!!.progress.learned.isEmpty())
+        assertEquals(Item.holderProp(prop.id), inside.holder)
     }
 
     @Test
@@ -161,8 +202,8 @@ class MutationApiTest {
         val second = MutationApi.interact(context, save, room.id, prop, withItem = null)
         assertTrue(second.cached)
         assertTrue(second.success)
-        // Manifested effects are not applied again, only the observation for the plot.
-        assertTrue(second.effects.single() is Effect.Contact)
+        // Manifested effects are not applied again.
+        assertTrue(second.effects.isEmpty())
         assertEquals(1, server.requestCount)
     }
 

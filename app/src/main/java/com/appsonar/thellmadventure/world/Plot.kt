@@ -304,7 +304,10 @@ class Finale(val goalId: String, val action: String, val targetId: String? = nul
 /**
  * Where the player stands in the plot. [stageIndex] == stage count means all
  * stages are done and the finale is open. [fulfilled] holds block keys,
- * [granted] the element ids the engine already handed out.
+ * [granted] the element ids the engine already handed out, [sources] who or
+ * what taught each learned knowledge (player-readable, for the diary),
+ * [talks] how often the player spoke with a figure that had something to
+ * reveal without revealing it.
  */
 class PlotProgress(
     var stageIndex: Int = 0,
@@ -314,6 +317,8 @@ class PlotProgress(
     val opened: MutableSet<String> = linkedSetOf(),
     val revealed: MutableSet<String> = linkedSetOf(),
     val granted: MutableSet<String> = linkedSetOf(),
+    val sources: MutableMap<String, String> = linkedMapOf(),
+    val talks: MutableMap<String, Int> = linkedMapOf(),
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("stage", stageIndex)
@@ -323,6 +328,8 @@ class PlotProgress(
         put("opened", JSONArray(opened.toList()))
         put("revealed", JSONArray(revealed.toList()))
         put("granted", JSONArray(granted.toList()))
+        put("sources", JSONObject().also { obj -> sources.forEach { (k, v) -> obj.put(k, v) } })
+        put("talks", JSONObject().also { obj -> talks.forEach { (k, v) -> obj.put(k, v) } })
     }
 
     companion object {
@@ -336,6 +343,12 @@ class PlotProgress(
                 opened = strings(json.optJSONArray("opened")).toCollection(linkedSetOf()),
                 revealed = strings(json.optJSONArray("revealed")).toCollection(linkedSetOf()),
                 granted = strings(json.optJSONArray("granted")).toCollection(linkedSetOf()),
+                sources = linkedMapOf<String, String>().also { map ->
+                    json.optJSONObject("sources")?.let { obj -> obj.keys().forEach { map[it] = obj.optString(it) } }
+                },
+                talks = linkedMapOf<String, Int>().also { map ->
+                    json.optJSONObject("talks")?.let { obj -> obj.keys().forEach { map[it] = obj.optInt(it, 0) } }
+                },
             )
         }
     }

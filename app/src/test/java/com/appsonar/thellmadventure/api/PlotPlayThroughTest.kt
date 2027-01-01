@@ -140,8 +140,16 @@ class PlotPlayThroughTest {
         assertTrue(dunes.props.any { it.itemId == oil.id })
         assertNull("the secret is never forced", plot.bindings["L2"])
 
-        // 4. Talking to the fisher teaches the signal – stage 2 is done, the tower chamber revealed.
-        GameEngine.apply(save, listOf(Effect.Contact(fisher.id)))
+        // 4. The fisher tells the signal in dialogue – stage 2 is done, the tower chamber revealed.
+        server.enqueue(answer(JSONObject().apply {
+            put("sag", "Drei kurz, einmal lang – so rief der Turm.")
+            put("optionen", JSONArray().put("Danke."))
+            put("effekte", JSONArray().put("wissen:W1"))
+        }))
+        val told = DialogApi.turn(context, save, fisher, chosenOption = "Wie rief der Turm?")
+        assertTrue(JSONObject(server.takeRequest().body.readUtf8()).getString("system").contains("Verraten darfst du jetzt: W1"))
+        GameEngine.apply(save, told.effects)
+        assertEquals("Alte Fischerin", plot.progress.sources["W1"])
         assertEquals(2, plot.progress.stageIndex)
         assertTrue("O1" in plot.progress.revealed)
 

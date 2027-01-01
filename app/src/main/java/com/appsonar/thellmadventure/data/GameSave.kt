@@ -28,6 +28,26 @@ class DialogMessage(
 }
 
 /**
+ * A figure's answer to one choice, kept so that the same choice in the same
+ * stage gets the same answer. [knowledge] are the plot knowledge ids it
+ * revealed – repeating them is harmless.
+ */
+class CachedTurn(val say: String, val options: List<String>, val knowledge: List<String>) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("say", say)
+        put("options", JSONArray(options))
+        put("knowledge", JSONArray(knowledge))
+    }
+
+    companion object {
+        fun fromJson(json: JSONObject): CachedTurn {
+            fun strings(name: String) = json.optJSONArray(name)?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }.orEmpty()
+            return CachedTurn(json.optString("say"), strings("options"), strings("knowledge"))
+        }
+    }
+}
+
+/**
  * A complete save: the manifested world plus player position, appearance,
  * dialogue histories and metadata. Unlike Kap-Krakenzahn there is no seed –
  * the world created by the AI is itself saved, because it cannot be
@@ -49,6 +69,8 @@ class GameSave(
     var pty: Int = 1,
     val playerLook: Look = Look(),
     val dialogHistories: MutableMap<String, MutableList<DialogMessage>> = mutableMapOf(),
+    /** Figure turns by "figure|stage|choice" – the same choice gets the same answer. */
+    val dialogCache: MutableMap<String, CachedTurn> = mutableMapOf(),
     var finished: Boolean = false,
     // One-time hint as soon as the world gets large (requests grow with it).
     var growthHintShown: Boolean = false,
@@ -74,6 +96,7 @@ class GameSave(
             pty = copy.pty,
             playerLook = copy.playerLook,
             dialogHistories = copy.dialogHistories,
+            dialogCache = copy.dialogCache,
             finished = copy.finished,
             growthHintShown = copy.growthHintShown,
             version = copy.version,
@@ -96,6 +119,7 @@ class GameSave(
                 obj.put(npcId, JSONArray().also { arr -> messages.forEach { arr.put(it.toJson()) } })
             }
         })
+        put("dialogCache", JSONObject().also { obj -> dialogCache.forEach { (key, turn) -> obj.put(key, turn.toJson()) } })
         put("finished", finished)
         put("growthHintShown", growthHintShown)
         put("version", version)
@@ -128,6 +152,9 @@ class GameSave(
                 // Missing version = save from before the outdoor world.
                 version = json.optInt("version", 1),
             )
+            json.optJSONObject("dialogCache")?.let { obj ->
+                obj.keys().forEach { key -> obj.optJSONObject(key)?.let { save.dialogCache[key] = CachedTurn.fromJson(it) } }
+            }
             json.optJSONObject("dialogHistories")?.let { obj ->
                 obj.keys().forEach { npcId ->
                     val arr = obj.optJSONArray(npcId) ?: return@forEach

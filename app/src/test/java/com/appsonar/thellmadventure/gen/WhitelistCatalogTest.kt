@@ -65,6 +65,25 @@ class WhitelistCatalogTest {
     }
 
     @Test
+    fun `an interaction may only change states, and only a plot figure may reveal knowledge`() {
+        val save = save()
+        val room = save.world.room("r1")!!
+        val coin = Item("i3", "Münze", holder = Item.holderProp("p1"))
+        save.world.addItem(coin)
+        room.props.first().itemId = coin.id
+        val fisher = Npc("n1", "Mira", "r1", 4, 3)
+        val stranger = Npc("n2", "Olek", "r1", 5, 3)
+        save.world.addNpc(fisher)
+        save.world.addNpc(stranger)
+        save.world.plot = com.appsonar.thellmadventure.world.PlotFixtures.plot().also { it.bindings["F1"] = "n1" }
+
+        val mutation = WhitelistCatalog.forMutation(save, "r1", room.props.first(), coin)
+        assertTrue(mutation.all { it.startsWith("zustand:") || it == "fakt" })
+        assertTrue(WhitelistCatalog.forDialog(save, fisher).contains("wissen:W1"))
+        assertTrue(WhitelistCatalog.forDialog(save, stranger).none { it.startsWith("wissen:") })
+    }
+
+    @Test
     fun `dialog whitelist allows handing over the items the character holds`() {
         val save = save()
         val npc = Npc("n1", "Jorin", "r1", 4, 3, role = "Mechaniker")
