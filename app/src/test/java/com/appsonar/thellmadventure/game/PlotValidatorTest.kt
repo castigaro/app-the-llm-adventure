@@ -211,6 +211,31 @@ class PlotValidatorTest {
         assertRejected(variant(locks = locks, stages = stages), "Schloss „Tür des Leuchtturms“ braucht „Leere Laterne“, das in Etappe 3 verbraucht wird")
     }
 
+    /** The bottle opens with the lantern, which stage 3 uses up. */
+    private val bottleOpenedByLantern = listOf(base.locks[0], Lock("L2", LockKind.CONTAINER, "Versiegelte Flasche", listOf(Block.Use("G2", "L2")), listOf("W2")))
+
+    @Test
+    fun `a lock needed later on only one way is no dead end`() {
+        val stages = base.stages.toMutableList()
+        stages[3] = stages[3].withWays(listOf(Block.Learn("W2")), listOf(Block.Use("G6", "X1")))
+
+        val errors = PlotValidator.validate(variant(locks = bottleOpenedByLantern, stages = stages))
+
+        assertTrue(errors.toString(), errors.none { "Versiegelte Flasche" in it })
+    }
+
+    @Test
+    fun `a lock mentioned early but needed later on every way is checked at that later stage`() {
+        val stages = base.stages.toMutableList()
+        stages[0] = stages[0].withWays(listOf(Block.Own("G2")), listOf(Block.Learn("W2")))
+        stages[3] = stages[3].withWays(listOf(Block.Learn("W2")))
+
+        assertRejected(
+            variant(locks = bottleOpenedByLantern, stages = stages),
+            "Schloss „Versiegelte Flasche“ braucht „Leere Laterne“, das in Etappe 3 verbraucht wird",
+        )
+    }
+
     @Test
     fun `a secret cannot rely on an item every way uses up`() {
         val locks = listOf(base.locks[0], Lock("L2", LockKind.CONTAINER, "Versiegelte Flasche", listOf(Block.Use("G3", "L2")), listOf("W2")))
