@@ -135,9 +135,9 @@ object StorySynthApi {
         appendLine(
             "- etappen: genau ${tier.stages}, nacheinander zu lösen. titel: 2-4 Wörter. ziel: 1 Satz als Hinweis, ohne die " +
                 "Lösung zu verraten. wege: 1-${tier.maxWays} verschiedene Lösungswege, jeder eine Liste von Bausteinen, die " +
-                "alle nötig sind: \"besitze:G1\", \"benutze:G1@X1\" (Gegenstand an Objekt, Figur, Ort oder Schloss), " +
+                "alle nötig sind: \"besitze:G1\", \"benutze:G1@X1\" (Gegenstand an einem Objekt oder Schloss), " +
                 "\"erfahre:W1\", \"werke:R1\". belohnung: \"oeffne:L1\", \"gib:G2\", \"enthuelle:O1\", \"erfahre:W2\". " +
-                "hinweise: {wissen, quelle} – welche Figur, welches Objekt, welcher Gegenstand oder Ort das Wissen verrät " +
+                "hinweise: {wissen, quelle} – welche Figur, welches Objekt oder welcher Gegenstand das Wissen verrät " +
                 "(ab dieser Etappe)."
         )
         appendLine(
@@ -266,7 +266,7 @@ object StorySynthApi {
     private fun attach(save: GameSave, plot: Plot, goalItem: Item) {
         val world = save.world
         plot.bindings[plot.finale.goalId] = goalItem.id
-        plot.start.mapNotNull(plot::element).forEach { element ->
+        plot.start.filter { it != plot.finale.goalId }.mapNotNull(plot::element).forEach { element ->
             when (element.kind) {
                 ElementKind.ITEM -> {
                     val carried = world.inventory().firstOrNull {

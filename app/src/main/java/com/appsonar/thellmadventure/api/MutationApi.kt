@@ -22,7 +22,7 @@ object MutationApi {
         val text: String,
         val success: Boolean,
         val effects: List<Effect>,
-        /** true if the result came from the cache (apply no more effects). */
+        /** true if the result came from the cache; its effects are then only observations. */
         val cached: Boolean,
     )
 
@@ -31,13 +31,15 @@ object MutationApi {
     /**
      * Runs the interaction. [placeId] is the place of the prop (room id
      * or [com.appsonar.thellmadventure.data.GameSave.PLACE_OUTDOORS]).
-     * Cache hit → immediate result without effects (those have already
-     * manifested). Otherwise one AI call; the result is cached.
+     * Cache hit → immediate result whose effects only tell the plot what the
+     * player did again (the world effects have already manifested); a prop
+     * may be a hint source only from a later stage on. Otherwise one AI call;
+     * the result is cached.
      */
     fun interact(context: Context, save: GameSave, placeId: String, prop: Prop, withItem: Item?): Result {
         val key = cacheKey(prop, withItem)
         save.world.mutationCache[key]?.let { cached ->
-            return Result(cached, success = true, effects = emptyList(), cached = true)
+            return Result(cached, success = true, effects = listOf(observation(prop, withItem)), cached = true)
         }
 
         val allowed = WhitelistCatalog.forMutation(save, placeId, prop, withItem)
@@ -77,10 +79,14 @@ object MutationApi {
         val effects = if (success) {
             save.world.mutationCache[key] = text
             save.world.addFact("Interaktion $key: ${text.take(80)}")
-            resolved + (withItem?.let { Effect.UseItemOn(it.id, prop.id) } ?: Effect.Contact(prop.id))
+            resolved + observation(prop, withItem)
         } else {
             resolved.filterNot { it is Effect.AddFact }
         }
         return Result(text, success, effects, cached = false)
     }
+
+    /** What the plot learns from a successful interaction; it changes no world state. */
+    private fun observation(prop: Prop, withItem: Item?): Effect =
+        withItem?.let { Effect.UseItemOn(it.id, prop.id) } ?: Effect.Contact(prop.id)
 }

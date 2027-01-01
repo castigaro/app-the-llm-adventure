@@ -19,14 +19,17 @@ object PlotNames {
         return words.dropWhile { it in ARTICLES }.joinToString(" ")
     }
 
-    /** Exact after [normalize], or one name contains the other as whole words (at least 4 letters). */
+    /**
+     * Exact after [normalize], or the world name contains the whole plan name
+     * (at least 4 letters): "Alte Laterne" realises "Laterne", but a bare
+     * "Laterne" never realises "Leere Laterne".
+     */
     fun matches(planName: String, worldName: String?): Boolean {
         if (worldName.isNullOrBlank()) return false
-        val a = normalize(planName)
-        val b = normalize(worldName)
-        if (a.isEmpty() || b.isEmpty()) return false
-        if (a == b) return true
-        val (short, long) = if (a.length <= b.length) a to b else b to a
-        return short.length >= 4 && " $long ".contains(" $short ")
+        val plan = normalize(planName)
+        val world = normalize(worldName)
+        if (plan.isEmpty() || world.isEmpty()) return false
+        if (plan == world) return true
+        return plan.length >= 4 && " $world ".contains(" $plan ")
     }
 }

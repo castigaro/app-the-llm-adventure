@@ -75,7 +75,7 @@ sealed class Block {
         override fun refs() = listOf(itemId)
     }
 
-    /** The player uses item [itemId] on [targetId] (object, figure, place, item or lock). */
+    /** The player uses item [itemId] on [targetId], an object or a lock. */
     data class Use(val itemId: String, val targetId: String) : Block() {
         override val key get() = "use:$itemId@$targetId"
         override fun refs() = listOf(itemId, targetId)

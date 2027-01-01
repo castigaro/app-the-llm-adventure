@@ -36,7 +36,7 @@ object PlotEngine {
 
     /** Something the player did that a block or a hint may refer to. */
     sealed class Observation {
-        /** Item [itemId] was used on [targetId] (prop, figure, building or place) with success. */
+        /** Item [itemId] was used on prop [targetId] with success. */
         class Used(val itemId: String, val targetId: String) : Observation()
 
         /** Item [itemId] was just crafted. */
@@ -246,27 +246,35 @@ object PlotEngine {
     private fun Plot.allBlocks(): List<Block> =
         stages.flatMap { stage -> stage.ways.flatMap { it.blocks } } + locks.flatMap { it.opener }
 
-    /** World item [itemId] realises item element [elementId]: bound to it or of the same name. */
+    /**
+     * World item [itemId] realises item element [elementId]: bound to it, a
+     * same-named copy of it (a recipe made twice), or – while unbound – a name
+     * match, which binds it. The goal counts only as its one bound item, so a
+     * namesake never wins in its place.
+     */
     private fun matchesItem(world: WorldState, plot: Plot, elementId: String, itemId: String): Boolean {
         val element = plot.element(elementId) ?: return false
         val item = world.items[itemId] ?: return false
         val bound = plot.bindings[elementId]
+        if (elementId == plot.finale.goalId) return bound == itemId
+        if (realisesOther(plot, elementId, itemId)) return false
         if (bound != null) return bound == itemId || PlotNames.normalize(element.name) == PlotNames.normalize(item.name)
-        return PlotNames.matches(element.name, item.name).also { if (it) bind(plot, elementId, itemId) }
+        return PlotNames.matches(element.name, item.name).also { if (it) plot.bindings[elementId] = itemId }
     }
 
-    /** World thing [worldId] realises element or lock [planId]. */
+    /** World thing [worldId] realises element or lock [planId]; a name match binds it. */
     private fun matchesTarget(world: WorldState, plot: Plot, planId: String, worldId: String): Boolean {
         val bound = plot.bindings[planId]
         if (bound != null) return bound == worldId
         if (plot.element(planId)?.kind == ElementKind.ITEM) return matchesItem(world, plot, planId, worldId)
+        if (realisesOther(plot, planId, worldId)) return false
         val name = plot.element(planId)?.name ?: plot.lock(planId)?.name ?: return false
-        return PlotNames.matches(name, worldName(world, worldId)).also { if (it) bind(plot, planId, worldId) }
+        return PlotNames.matches(name, worldName(world, worldId)).also { if (it) plot.bindings[planId] = worldId }
     }
 
-    private fun bind(plot: Plot, planId: String, worldId: String) {
-        if (planId !in plot.bindings && worldId !in plot.bindings.values) plot.bindings[planId] = worldId
-    }
+    /** One world thing realises one element only. */
+    private fun realisesOther(plot: Plot, planId: String, worldId: String): Boolean =
+        plot.bindings.any { (id, bound) -> bound == worldId && id != planId }
 
     private fun worldName(world: WorldState, id: String): String? =
         world.items[id]?.name

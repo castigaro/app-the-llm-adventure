@@ -2,11 +2,17 @@ package com.appsonar.thellmadventure.game
 
 import com.appsonar.thellmadventure.api.StorySynthApi
 import com.appsonar.thellmadventure.data.GameSave
+import com.appsonar.thellmadventure.world.Block
+import com.appsonar.thellmadventure.world.ElementKind
 import com.appsonar.thellmadventure.world.GoalType
 import com.appsonar.thellmadventure.world.Hint
 import com.appsonar.thellmadventure.world.Item
+import com.appsonar.thellmadventure.world.ItemRole
+import com.appsonar.thellmadventure.world.Lock
+import com.appsonar.thellmadventure.world.LockKind
 import com.appsonar.thellmadventure.world.Npc
 import com.appsonar.thellmadventure.world.Plot
+import com.appsonar.thellmadventure.world.PlotElement
 import com.appsonar.thellmadventure.world.PlotFixtures
 import com.appsonar.thellmadventure.world.PlotNotice
 import com.appsonar.thellmadventure.world.Prop
@@ -106,12 +112,70 @@ class PlotEngineTest {
     }
 
     @Test
-    fun `a stage does not complete from a block of a later stage`() {
+    fun `a fully fulfilled later way completes nothing while stage 1 is open`() {
         val scene = scene()
-        GameEngine.apply(scene.save, listOf(Effect.TakeItem(scene.oil.id)))
+        val save = scene.save
+        Item(save.world.nextId("i"), "Rostiger Schlüssel", holder = Item.HOLDER_INVENTORY).also(save.world::addItem)
+        GameEngine.apply(save, listOf(Effect.TakeItem(scene.oil.id)))
 
-        assertEquals(0, scene.save.plot().progress.stageIndex)
-        assertTrue("own:G3" in scene.save.plot().progress.fulfilled)
+        // The second way of stage 2 (oil plus key) is complete, stage 1 (the lantern) is not.
+        assertTrue(listOf("own:G3", "own:G6").all { it in save.plot().progress.fulfilled })
+        assertEquals(0, save.plot().progress.stageIndex)
+        assertTrue(save.plot().progress.completed.isEmpty())
+
+        // Once stage 1 is done, stage 2 follows at once; the reward is the key already carried.
+        GameEngine.apply(save, listOf(Effect.TakeItem(scene.lantern.id)))
+        assertEquals(listOf("S1", "S2"), save.plot().progress.completed)
+        assertEquals(1, save.world.items.values.count { it.name == "Rostiger Schlüssel" })
+    }
+
+    @Test
+    fun `a namesake of the goal does not count as the goal`() {
+        val scene = scene()
+        val save = scene.save
+        Item(save.world.nextId("i"), "Leuchtstein", holder = Item.HOLDER_INVENTORY).also(save.world::addItem)
+        save.plot().progress.stageIndex = 3
+
+        PlotEngine.observe(save)
+
+        assertFalse("own:G1" in save.plot().progress.fulfilled)
+        assertEquals(3, save.plot().progress.stageIndex)
+        assertFalse(GoalChecker.isReached(save))
+    }
+
+    @Test
+    fun `a shorter world name does not realise a longer plan name`() {
+        val scene = scene()
+        val save = scene.save
+        val bare = Item(save.world.nextId("i"), "Laterne", holder = Item.HOLDER_INVENTORY).also(save.world::addItem)
+
+        PlotEngine.observe(save)
+        assertFalse("own:G2" in save.plot().progress.fulfilled)
+        assertNull(save.plot().bindings["G2"])
+
+        bare.name = "Die alte leere Laterne"
+        PlotEngine.observe(save)
+        assertTrue("own:G2" in save.plot().progress.fulfilled)
+    }
+
+    @Test
+    fun `one world item realises one element only`() {
+        val scene = scene()
+        val save = scene.save
+        val base = save.plot()
+        // A second key element whose name the filler also contains; it opens the bottle.
+        val locks = listOf(base.locks[0], Lock("L2", LockKind.CONTAINER, "Versiegelte Flasche", listOf(Block.Own("G7")), listOf("W2")))
+        save.world.plot = Plot(
+            base.elements + PlotElement("G7", ElementKind.ITEM, "Schlüssel", "Irgendeiner.", ItemRole.KEY),
+            locks, base.recipes, base.stages, base.secrets, base.finale, base.start, bindings = base.bindings,
+        )
+        val filler = Item(save.world.nextId("i"), "Rostiger Schlüssel", holder = Item.HOLDER_INVENTORY).also(save.world::addItem)
+
+        PlotEngine.observe(save)
+
+        assertEquals(filler.id, save.plot().bindings["G6"])
+        assertFalse("own:G7" in save.plot().progress.fulfilled)
+        assertFalse("L2" in save.plot().progress.opened)
     }
 
     @Test

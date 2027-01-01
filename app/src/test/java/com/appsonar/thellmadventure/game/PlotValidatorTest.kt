@@ -1,6 +1,7 @@
 package com.appsonar.thellmadventure.game
 
 import com.appsonar.thellmadventure.world.Block
+import com.appsonar.thellmadventure.world.Hint
 import com.appsonar.thellmadventure.world.Lock
 import com.appsonar.thellmadventure.world.Plot
 import com.appsonar.thellmadventure.world.PlotElement
@@ -21,7 +22,8 @@ class PlotValidatorTest {
         locks: List<Lock> = base.locks,
         recipes: List<PlotRecipe> = base.recipes,
         stages: List<Stage> = base.stages,
-    ) = Plot(elements, locks, recipes, stages, base.secrets, base.finale, base.start)
+        start: List<String> = base.start,
+    ) = Plot(elements, locks, recipes, stages, base.secrets, base.finale, start)
 
     private fun Stage.withWays(vararg ways: List<Block>) =
         Stage(id, title, goal, ways.map { Way(it) }, rewards, hints)
@@ -110,6 +112,48 @@ class PlotValidatorTest {
         stages[0] = stages[0].withWays(listOf(Block.Own("G99")))
 
         assertRejected(variant(stages = stages), "G99 ist kein Gegenstand")
+    }
+
+    @Test
+    fun `hints count only from their stage on`() {
+        val stages = base.stages.mapIndexed { i, s ->
+            val ways = if (i == 1) listOf(Way(listOf(Block.Learn("W1")))) else s.ways
+            val hints = if (i == 2) listOf(Hint("W1", "F1")) else emptyList()
+            Stage(s.id, s.title, s.goal, ways, s.rewards, hints)
+        }
+
+        assertRejected(variant(stages = stages), "Etappe 2 („Das Signal“) ist nicht lösbar")
+    }
+
+    @Test
+    fun `the goal must not be crafted`() {
+        assertRejected(
+            variant(recipes = listOf(PlotRecipe("R1", listOf("G2", "G3"), "G4", "G1"))),
+            "Der Zielgegenstand darf kein Rezeptergebnis sein",
+        )
+    }
+
+    @Test
+    fun `the goal must not be carried from the start`() {
+        assertRejected(variant(start = listOf("G4", "G1")), "Der Zielgegenstand darf nicht im Start liegen")
+    }
+
+    @Test
+    fun `items are used only on objects and locks`() {
+        listOf("F1", "O1", "G3").forEach { target ->
+            val stages = base.stages.toMutableList()
+            stages[0] = stages[0].withWays(listOf(Block.Use("G2", target)))
+            assertRejected(variant(stages = stages), "$target ist kein Objekt und kein Schloss")
+        }
+    }
+
+    @Test
+    fun `a place is no hint source`() {
+        val stages = base.stages.toMutableList()
+        val first = stages[0]
+        stages[0] = Stage(first.id, first.title, first.goal, first.ways, first.rewards, listOf(Hint("W1", "O1")))
+
+        assertRejected(variant(stages = stages), "Hinweisquelle O1 ist keine Figur")
     }
 
     @Test

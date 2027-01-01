@@ -25,6 +25,9 @@ object PlotValidator {
     const val MAX_WAYS = 3
     const val MAX_SECRETS = 3
 
+    /** What the player can engage in the game: talk to, handle, own. Places teach nothing by themselves. */
+    private val HINT_SOURCES = setOf(ElementKind.CHARACTER, ElementKind.OBJECT, ElementKind.ITEM)
+
     fun validate(plot: Plot): List<String> {
         val errors = mutableListOf<String>()
         checkIntegrity(plot, errors)
@@ -60,9 +63,8 @@ object PlotValidator {
                 if (plot.element(hint.knowledgeId)?.kind != ElementKind.KNOWLEDGE) {
                     errors.add("$label: Hinweis nennt ${hint.knowledgeId}, das ist kein Wissen")
                 }
-                val source = plot.element(hint.sourceId)
-                if (source == null || source.kind == ElementKind.KNOWLEDGE) {
-                    errors.add("$label: Hinweisquelle ${hint.sourceId} ist keine Figur, kein Objekt, Gegenstand oder Ort")
+                if (plot.element(hint.sourceId)?.kind !in HINT_SOURCES) {
+                    errors.add("$label: Hinweisquelle ${hint.sourceId} ist keine Figur, kein Objekt und kein Gegenstand")
                 }
             }
         }
@@ -103,6 +105,11 @@ object PlotValidator {
         if (!isItem(plot, plot.finale.goalId)) {
             errors.add("Das Finale nennt keinen Zielgegenstand (${plot.finale.goalId} ist kein Gegenstand)")
         }
+        // The goal is one hidden thing in the world: never crafted, never carried from the start.
+        if (plot.recipes.any { it.outputId == plot.finale.goalId }) {
+            errors.add("Der Zielgegenstand darf kein Rezeptergebnis sein")
+        }
+        if (plot.finale.goalId in plot.start) errors.add("Der Zielgegenstand darf nicht im Start liegen")
         plot.finale.targetId?.let { target ->
             if (plot.element(target) == null && plot.lock(target) == null) {
                 errors.add("Das Finale nennt ein unbekanntes Zielobjekt $target")
@@ -116,9 +123,8 @@ object PlotValidator {
             is Block.Own -> if (!isItem(plot, block.itemId)) errors.add("$where: ${block.itemId} ist kein Gegenstand")
             is Block.Use -> {
                 if (!isItem(plot, block.itemId)) errors.add("$where: ${block.itemId} ist kein Gegenstand")
-                val target = plot.element(block.targetId)
-                if ((target == null || target.kind == ElementKind.KNOWLEDGE) && plot.lock(block.targetId) == null) {
-                    errors.add("$where: ${block.targetId} ist kein Ziel zum Benutzen")
+                if (plot.element(block.targetId)?.kind != ElementKind.OBJECT && plot.lock(block.targetId) == null) {
+                    errors.add("$where: ${block.targetId} ist kein Objekt und kein Schloss zum Benutzen")
                 }
             }
             is Block.Learn -> if (plot.element(block.knowledgeId)?.kind != ElementKind.KNOWLEDGE) {

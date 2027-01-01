@@ -438,7 +438,8 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             }
             setLoading(false, "")
             result.onSuccess { res ->
-                if (!res.cached) GameEngine.apply(save, res.effects)
+                // Cached results carry only observations for the plot, which is idempotent.
+                GameEngine.apply(save, res.effects)
                 comment(res.text)
                 activeItemId = null
                 refreshInventory()
