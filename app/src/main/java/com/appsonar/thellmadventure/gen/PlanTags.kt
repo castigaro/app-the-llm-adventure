@@ -35,7 +35,7 @@ class Placement(
  */
 class PlanTags(
     val placements: List<Placement> = emptyList(),
-    /** Normalized names no filler item or figure may carry. */
+    /** Plot names no filler item or figure may carry, not even inside a longer name. */
     val reserved: Set<String> = emptySet(),
 ) {
     /** Plan id → world id of what the response realised. */
@@ -57,5 +57,6 @@ class PlanTags(
 
     fun placement(planId: String): Placement? = placements.firstOrNull { it.planId == planId }
 
-    fun isReserved(name: String): Boolean = PlotNames.normalize(name) in reserved
+    /** true if [name] would pass for a reserved plot name under the engine's matching rule. */
+    fun isReserved(name: String): Boolean = reserved.any { PlotNames.matches(it, name) }
 }

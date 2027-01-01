@@ -86,6 +86,14 @@ object StoryTemplates {
     fun getAll(context: Context): List<Template> =
         load(context).sortedByDescending { it.savedAt }
 
+    /**
+     * A template can start a game only in the current save format: older
+     * ones lack the outdoor map or the plot, or hold locks nothing opens.
+     */
+    fun isPlayable(template: Template): Boolean =
+        template.snapshot.optJSONObject("world")?.optJSONObject("outdoor") != null &&
+            template.snapshot.optInt("version", 1) >= GameSave.VERSION
+
     fun delete(context: Context, template: Template) {
         load(context).removeAll { it.id == template.id }
         persist(context)

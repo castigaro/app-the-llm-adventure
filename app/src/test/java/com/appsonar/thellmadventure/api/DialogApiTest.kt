@@ -112,7 +112,7 @@ class DialogApiTest {
         save.world.addItem(com.appsonar.thellmadventure.world.Item("i7", "Ring", holder = com.appsonar.thellmadventure.world.Item.HOLDER_CONSUMED))
         save.world.plot = com.appsonar.thellmadventure.world.PlotFixtures.plot()
         server.enqueue(anthropic(gift("Ring")))
-        server.enqueue(anthropic(gift("Lampenöl")))
+        server.enqueue(anthropic(gift("Lampenöl vom Hafen")))
 
         val renamed = DialogApi.turn(context, save, npc, chosenOption = null)
         val refused = DialogApi.turn(context, save, npc, chosenOption = null)
@@ -120,7 +120,7 @@ class DialogApiTest {
         val given = save.world.items[(renamed.effects.single { it is Effect.GiveItemToPlayer } as Effect.GiveItemToPlayer).itemId]!!
         assertEquals("Ring II", given.name)
         assertTrue(refused.effects.none { it is Effect.GiveItemToPlayer })
-        assertTrue(save.world.items.values.none { it.name == "Lampenöl" })
+        assertTrue(save.world.items.values.none { "Lampenöl" in it.name })
     }
 
     @Test

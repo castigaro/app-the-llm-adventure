@@ -141,31 +141,35 @@ object PlotEngine {
     /**
      * Starts the plot again for a saved story. The goal goes back into
      * hiding; other plot items the player carried or used up leave the world
-     * and their bindings, so they are placed or granted anew; every bound
-     * lock is locked again (what still lies behind it stays there). Progress
-     * returns to the start, bindings stay only where the copied world still
-     * has the thing.
+     * and their bindings, so they are placed or granted anew, while used-up
+     * start items return to the inventory. Containers and entrances without
+     * a generated room behind them are locked again (what lies in them
+     * stays). An entrance whose room behind exists stays open – that room may
+     * hold what earlier stages need: it counts as opened, its content items
+     * go back into that room, only the goal is placed anew with the finale.
+     * Progress returns to the start, bindings stay only where the copied
+     * world still has the thing.
      */
     fun resetForReplay(save: GameSave) {
         val plot = save.world.plot ?: return
         val world = save.world
         val taken = setOf(Item.HOLDER_INVENTORY, Item.HOLDER_CONSUMED)
-        plot.elements.filter { it.kind == ElementKind.ITEM && it.id !in plot.start }.forEach { element ->
+        val removed = mutableSetOf<String>()
+        plot.elements.filter { it.kind == ElementKind.ITEM }.forEach { element ->
             val item = plot.bindings[element.id]?.let { world.items[it] } ?: return@forEach
-            if (item.holder !in taken) return@forEach
-            if (element.id == plot.finale.goalId) {
-                item.holder = Item.HOLDER_HIDDEN
-            } else {
-                world.items.remove(item.id)
-                plot.bindings.remove(element.id)
+            when {
+                element.id in plot.start -> if (item.holder == Item.HOLDER_CONSUMED) item.holder = Item.HOLDER_INVENTORY
+                item.holder !in taken -> Unit
+                element.id == plot.finale.goalId -> item.holder = Item.HOLDER_HIDDEN
+                else -> {
+                    world.items.remove(item.id)
+                    plot.bindings.remove(element.id)
+                    removed.add(item.id)
+                }
             }
         }
-        plot.locks.forEach { lock ->
-            val bound = plot.bindings[lock.id] ?: return@forEach
-            world.allProps().firstOrNull { it.id == bound }?.let { it.states["verschlossen"] = true; it.states.remove("offen") }
-            world.outdoor?.buildings?.get(bound)?.locked = true
-            world.door(bound)?.second?.locked = true
-        }
+        // A recipe whose result left the world would only answer "passt nicht".
+        world.recipes.removeAll { it.outputItemId in removed }
         with(plot.progress) {
             stageIndex = 0
             completed.clear()
@@ -178,6 +182,33 @@ object PlotEngine {
         plot.notices.clear()
         plot.bindings.entries.removeAll { !save.world.exists(it.value) }
         plot.start.filter { plot.element(it)?.kind == ElementKind.KNOWLEDGE }.forEach { plot.progress.learned.add(it) }
+        plot.locks.forEach { lock ->
+            val bound = plot.bindings[lock.id] ?: return@forEach
+            val behind = PlotPlacer.roomBehind(world, bound)
+            if (behind != null) {
+                keepOpen(save, plot, lock, behind)
+                return@forEach
+            }
+            world.allProps().firstOrNull { it.id == bound }?.let { it.states["verschlossen"] = true; it.states.remove("offen") }
+            world.outdoor?.buildings?.get(bound)?.locked = true
+            world.door(bound)?.second?.locked = true
+        }
+    }
+
+    /** An entrance lock that stays open in a replay: opened, its opener done, its content back in place. */
+    private fun keepOpen(save: GameSave, plot: Plot, lock: Lock, behind: com.appsonar.thellmadventure.world.Room) {
+        plot.progress.opened.add(lock.id)
+        lock.opener.forEach { plot.progress.fulfilled.add(it.key) }
+        lock.content.forEach { id ->
+            when (plot.element(id)?.kind) {
+                ElementKind.KNOWLEDGE -> plot.progress.learned.add(id)
+                ElementKind.PLACE -> plot.progress.revealed.add(id)
+                ElementKind.ITEM -> if (id != plot.finale.goalId && PlotPlacer.needsPlacement(save.world, plot, id)) {
+                    PlotPlacer.putItemIn(save, plot, id, PlotPlacer.Place.InRoom(behind))
+                }
+                else -> Unit
+            }
+        }
     }
 
     /** Messages for the player since the last call. */

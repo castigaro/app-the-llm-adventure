@@ -118,9 +118,8 @@ class CraftApiTest {
         assertFalse(res.success)
         assertTrue(save.world.items.values.none { it.name == "Leuchtstein" })
         ids.forEach { assertEquals(Item.HOLDER_INVENTORY, save.world.items[it]!!.holder) }
-        // Judged once: the combination stays impossible without another call.
-        assertFalse(CraftApi.craft(context, save, ids).success)
-        assertEquals(1, server.requestCount)
+        // Not cached: a misnamed planned result must not block the combination for good.
+        assertTrue(save.world.recipeFor(ids) == null)
     }
 
     @Test

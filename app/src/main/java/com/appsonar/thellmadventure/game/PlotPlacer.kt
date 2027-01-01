@@ -137,9 +137,9 @@ object PlotPlacer {
     /**
      * The start area is built before the plot exists and often already shows
      * its figures, objects or items by name: those that are free become the
-     * plot element they look like. A namesake of the goal or of a gated item
-     * (behind a lock, a reward, a recipe result) gets a numeral instead, so
-     * it passes for nothing.
+     * plot element they look like. Anything that would pass for the goal or
+     * for a gated item (behind a lock, a reward, a recipe result) is removed –
+     * a numbered copy would still match its name.
      */
     fun bindStartArea(save: GameSave, parcel: Parcel) {
         val plot = save.world.plot ?: return
@@ -153,6 +153,12 @@ object PlotPlacer {
             plot.recipes.forEach { add(it.outputId) }
         }
         val looseItems = parcel.props.mapNotNull { prop -> prop.itemId?.let { world.items[it] } } + world.inventory()
+        plot.elements.filter { it.kind == ElementKind.ITEM && it.id in gated }.forEach { element ->
+            looseItems.filter { free(it.id) && PlotNames.matches(element.name, it.name) }.forEach { item ->
+                world.propHolding(item.id)?.itemId = null
+                world.items.remove(item.id)
+            }
+        }
         plot.elements.forEach { element ->
             val unbound = element.id !in plot.bindings
             when (element.kind) {
@@ -168,11 +174,13 @@ object PlotPlacer {
                 ) {
                     plot.bindings[element.id] = parcel.id
                 }
-                ElementKind.ITEM -> looseItems.filter { same(it.name, element.name) && free(it.id) }.forEach { item ->
-                    if (unbound && element.id !in gated && plot.bindings[element.id] == null) {
-                        plot.bindings[element.id] = item.id
-                    } else {
-                        item.name = ContentValidator.distinctName(world.items.values.map { it.name }, item.name, 40)
+                ElementKind.ITEM -> if (element.id !in gated) {
+                    looseItems.filter { it.id in world.items && same(it.name, element.name) && free(it.id) }.forEach { item ->
+                        if (plot.bindings[element.id] == null) {
+                            plot.bindings[element.id] = item.id
+                        } else {
+                            item.name = ContentValidator.distinctName(world.items.values.map { it.name }, item.name, 40)
+                        }
                     }
                 }
                 else -> Unit
@@ -180,12 +188,17 @@ object PlotPlacer {
         }
     }
 
-    /** true if crafting may not make an item of this name: a plot item that is no planned recipe result. */
+    /**
+     * true if crafting may not make an item of this name: it would pass for a
+     * plot item that is no planned recipe result – unless it is exactly one.
+     */
     fun reservedForCrafting(save: GameSave, name: String): Boolean {
         val plot = save.world.plot ?: return false
         val wanted = PlotNames.normalize(name)
         val outputs = plot.recipes.map { it.outputId }.toSet()
-        return plot.elements.any { it.kind == ElementKind.ITEM && it.id !in outputs && PlotNames.normalize(it.name) == wanted }
+        val items = plot.elements.filter { it.kind == ElementKind.ITEM }
+        if (items.any { it.id in outputs && PlotNames.normalize(it.name) == wanted }) return false
+        return items.any { it.id !in outputs && PlotNames.matches(it.name, name) }
     }
 
     /** The "PLATZIERE HIER" block of the place prompt; empty without placements. */
@@ -275,7 +288,8 @@ object PlotPlacer {
                 }
                 id in plot.start -> Unit
                 gate != null && gate.id !in plot.progress.opened -> visit(gate.id)
-                gate != null && isEntrance(world, plot, gate) -> Unit
+                // Content of an opened entrance comes with the room behind – unless that room already exists.
+                gate != null && isEntrance(world, plot, gate) && plot.bindings[gate.id]?.let { roomBehind(world, it) } == null -> Unit
                 plot.recipes.any { it.outputId == id } ->
                     plot.recipes.filter { it.outputId == id }.forEach { recipe -> (recipe.inputs + listOfNotNull(recipe.toolId)).forEach { visit(it) } }
                 id in rewarded && !(element.kind == ElementKind.PLACE && id in plot.progress.revealed) -> Unit
@@ -286,6 +300,11 @@ object PlotPlacer {
         roots.forEach(::visit)
         return out.toList()
     }
+
+    /** The generated room behind door key or building [worldId], or null. */
+    fun roomBehind(world: WorldState, worldId: String): Room? =
+        (world.outdoor?.buildings?.get(worldId)?.targetRoomId ?: world.door(worldId)?.second?.targetRoomId)
+            ?.let { world.rooms[it] }
 
     /** The content of a bound door or building lock lands in the room behind it. */
     private fun isEntrance(world: WorldState, plot: Plot, lock: Lock): Boolean {

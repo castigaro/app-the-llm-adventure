@@ -112,7 +112,8 @@ class ContentValidatorPlotTest {
             props = JSONArray()
                 .put(prop("kiste", 1, "Kiste A", item = item("Kerze")))
                 .put(prop("kiste", 3, "Kiste B", item = item("Leere Laterne")))
-                .put(prop("kiste", 5, "Kiste C", item = item("Altes Öl", planId = "G3"))),
+                .put(prop("kiste", 5, "Kiste C", item = item("Altes Öl", planId = "G3")))
+                .put(prop("kiste", 6, "Kiste D", item = item("Die leere Laterne des Wärters"))),
             figures = JSONArray()
                 .put(figure("Jorin", "Ein zweiter Jorin, der niemandem auffällt."))
                 .put(figure("Alte Fischerin", "Sie gehört in eine andere Gegend dieser Welt.")),
@@ -122,6 +123,8 @@ class ContentValidatorPlotTest {
 
         assertEquals("Kerze II", world.items[room.props.single { it.name == "Kiste A" }.itemId]!!.name)
         assertNull(room.props.single { it.name == "Kiste B" }.itemId)
+        // A longer name would still pass for the plot item under the matching rule.
+        assertNull(room.props.single { it.name == "Kiste D" }.itemId)
         // The requested plot item keeps its plan name.
         val oil = world.items[room.props.single { it.name == "Kiste C" }.itemId]!!
         assertEquals("Lampenöl", oil.name)
