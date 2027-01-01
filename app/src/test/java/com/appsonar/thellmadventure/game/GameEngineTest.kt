@@ -14,25 +14,25 @@ import org.junit.Test
 class GameEngineTest {
 
     @Test
-    fun `TakeItem verschiebt den Gegenstand aus dem Raum ins Inventar`() {
+    fun `TakeItem moves the item from the room into the inventory`() {
         val save = DemoWorld.newSave("Test")
-        val kiste = save.world.rooms.values.flatMap { it.props }
+        val crate = save.world.rooms.values.flatMap { it.props }
             .first { it.itemId != null && it.states["verschlossen"] != true }
-        val itemId = kiste.itemId!!
+        val itemId = crate.itemId!!
 
         GameEngine.apply(save, listOf(Effect.TakeItem(itemId)))
 
-        assertNull("Requisite darf den Gegenstand nicht mehr tragen", kiste.itemId)
+        assertNull("Requisite darf den Gegenstand nicht mehr tragen", crate.itemId)
         assertEquals(Item.HOLDER_INVENTORY, save.world.items[itemId]!!.holder)
         assertTrue(save.world.inventory().any { it.id == itemId })
         assertTrue(save.world.facts.last().contains("aufgenommen"))
     }
 
     @Test
-    fun `ConsumeItem verbraucht nur Inventar-Gegenstaende`() {
+    fun `ConsumeItem consumes only inventory items`() {
         val save = DemoWorld.newSave("Test")
         val itemId = save.world.items.keys.first()
-        // Liegt noch in einer Requisite → darf nicht verbraucht werden
+        // Still inside a prop → must not be consumed
         GameEngine.apply(save, listOf(Effect.ConsumeItem(itemId)))
         assertTrue(save.world.items[itemId]!!.holder.startsWith("prop:"))
 
@@ -42,19 +42,19 @@ class GameEngineTest {
     }
 
     @Test
-    fun `GiveItemToPlayer holt den Gegenstand von der Figur`() {
+    fun `GiveItemToPlayer takes the item from the character`() {
         val save = DemoWorld.newSave("Test")
-        val geschenk = Item(save.world.nextId("i"), "Amulett", holder = Item.holderNpc("n1"))
-        save.world.addItem(geschenk)
+        val gift = Item(save.world.nextId("i"), "Amulett", holder = Item.holderNpc("n1"))
+        save.world.addItem(gift)
 
-        GameEngine.apply(save, listOf(Effect.GiveItemToPlayer(geschenk.id)))
+        GameEngine.apply(save, listOf(Effect.GiveItemToPlayer(gift.id)))
 
-        assertEquals(Item.HOLDER_INVENTORY, geschenk.holder)
-        assertTrue(save.world.facts.last().contains("n1 gab ${geschenk.id}"))
+        assertEquals(Item.HOLDER_INVENTORY, gift.holder)
+        assertTrue(save.world.facts.last().contains("n1 gab ${gift.id}"))
     }
 
     @Test
-    fun `SetPropState akzeptiert nur Katalog-Schluessel`() {
+    fun `SetPropState accepts only catalog keys`() {
         val save = DemoWorld.newSave("Test")
         val prop = save.world.rooms.values.first().props.first()
 
@@ -66,35 +66,35 @@ class GameEngineTest {
     }
 
     @Test
-    fun `UnlockDoor entriegelt genau die eine Tuer`() {
+    fun `UnlockDoor unlocks exactly the one door`() {
         val save = DemoWorld.newSave("Test")
-        val raum = save.world.rooms.values.first()
-        raum.doors.add(
+        val room = save.world.rooms.values.first()
+        room.doors.add(
             com.appsonar.thellmadventure.world.Door(
                 Wall.W, 2, locked = true, lockHint = "Klemmt.", label = "Luke",
             )
         )
-        val zu = raum.doors.first { it.locked }
+        val closed = room.doors.first { it.locked }
 
-        GameEngine.apply(save, listOf(Effect.UnlockDoor(raum.id, zu.wall, zu.pos)))
-        assertFalse(zu.locked)
+        GameEngine.apply(save, listOf(Effect.UnlockDoor(room.id, closed.wall, closed.pos)))
+        assertFalse(closed.locked)
 
-        // Zweites Entriegeln ist wirkungslos (kein doppelter Fakt)
-        val fakten = save.world.facts.size
-        GameEngine.apply(save, listOf(Effect.UnlockDoor(raum.id, zu.wall, zu.pos)))
-        assertEquals(fakten, save.world.facts.size)
+        // A second unlock has no effect (no duplicate fact)
+        val facts = save.world.facts.size
+        GameEngine.apply(save, listOf(Effect.UnlockDoor(room.id, closed.wall, closed.pos)))
+        assertEquals(facts, save.world.facts.size)
     }
 
     @Test
-    fun `UnlockDoor ignoriert unbekannte Tueren`() {
+    fun `UnlockDoor ignores unknown doors`() {
         val save = DemoWorld.newSave("Test")
-        val fakten = save.world.facts.size
+        val facts = save.world.facts.size
         GameEngine.apply(save, listOf(Effect.UnlockDoor("r99", Wall.N, 0)))
-        assertEquals(fakten, save.world.facts.size)
+        assertEquals(facts, save.world.facts.size)
     }
 
     @Test
-    fun `TeachSkill und AddFact hinterlassen Fakten`() {
+    fun `TeachSkill and AddFact leave facts`() {
         val save = DemoWorld.newSave("Test")
         val skill = Skill(save.world.nextId("s"), "Schlossknacken", icon = IconSpec.derived("Schlossknacken"))
         save.world.skills[skill.id] = skill
@@ -106,7 +106,7 @@ class GameEngineTest {
     }
 
     @Test
-    fun `EndGame setzt finished`() {
+    fun `EndGame sets finished`() {
         val save = DemoWorld.newSave("Test")
         GameEngine.apply(save, listOf(Effect.EndGame))
         assertTrue(save.finished)

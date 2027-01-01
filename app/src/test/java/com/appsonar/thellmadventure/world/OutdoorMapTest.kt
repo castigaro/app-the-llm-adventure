@@ -9,11 +9,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-// Robolectric wegen org.json (toJson/fromJson-Roundtrip).
+// Robolectric because of org.json (toJson/fromJson round trip).
 @RunWith(RobolectricTestRunner::class)
 class OutdoorMapTest {
 
-    private fun mapMitZweiParzellen(): OutdoorMap {
+    private fun mapWithTwoParcels(): OutdoorMap {
         val map = OutdoorMap()
         map.addParcel(Parcel("g1", 0, 0, "Wiese"))
         map.addParcel(Parcel("g2", -1, 0, "Westhang"))
@@ -21,8 +21,8 @@ class OutdoorMapTest {
     }
 
     @Test
-    fun `globale Kacheln finden ihre Parzelle auch bei negativen Koordinaten`() {
-        val map = mapMitZweiParzellen()
+    fun `global tiles find their parcel even at negative coordinates`() {
+        val map = mapWithTwoParcels()
         assertEquals("g1", map.parcelForTile(0, 0)?.id)
         assertEquals("g1", map.parcelForTile(11, 11)?.id)
         assertEquals("g2", map.parcelForTile(-1, 5)?.id)
@@ -32,18 +32,18 @@ class OutdoorMapTest {
     }
 
     @Test
-    fun `walkable beachtet Gelaende Gebaeude und Blocker-Requisiten`() {
-        val map = mapMitZweiParzellen()
+    fun `walkable respects terrain, buildings and blocking props`() {
+        val map = mapWithTwoParcels()
         val g1 = map.parcels["g1"]!!
         g1.setTerrainLocal(3, 3, Terrain.WASSER)
         assertFalse("Wasser ist nicht begehbar", map.walkable(3, 3))
         assertTrue(map.walkable(4, 4))
 
-        val haus = Building("b1", "Haus", tx = 5, ty = 5, w = 2, h = 2)
-        map.buildings[haus.id] = haus
+        val house = Building("b1", "Haus", tx = 5, ty = 5, w = 2, h = 2)
+        map.buildings[house.id] = house
         assertFalse("Gebäudekorpus blockiert", map.walkable(5, 5))
         assertFalse(map.walkable(6, 6))
-        assertTrue("Die Eingangskachel bleibt begehbar", map.walkable(haus.doorTile().first, haus.doorTile().second))
+        assertTrue("Die Eingangskachel bleibt begehbar", map.walkable(house.doorTile().first, house.doorTile().second))
 
         g1.props.add(Prop("p1", PropType.STEIN, 8, 8, "Fels"))
         assertFalse("Blocker-Requisite blockiert", map.walkable(8, 8))
@@ -52,24 +52,24 @@ class OutdoorMapTest {
     }
 
     @Test
-    fun `frontierAt erkennt nur begehbare Randkacheln vor fehlenden Nachbarn`() {
-        val map = mapMitZweiParzellen()
-        // Ostrand von g1 (lx=11): dahinter fehlt (1,0)
+    fun `frontierAt detects only walkable edge tiles facing missing neighbors`() {
+        val map = mapWithTwoParcels()
+        // East edge of g1 (lx=11): (1,0) is missing beyond it
         assertEquals(1 to 0, map.frontierAt(11, 5))
-        // Westrand von g1 (lx=0): dahinter liegt g2 → kein Nebelrand
+        // West edge of g1 (lx=0): g2 lies beyond it → no fog edge
         assertNull(map.frontierAt(0, 5))
-        // Nordrand von g2: dahinter fehlt (-1,-1)
+        // North edge of g2: (-1,-1) is missing beyond it
         assertEquals(-1 to -1, map.frontierAt(-6, 0))
-        // Randkachel auf Wasser ist kein Tor
+        // An edge tile on water is no gate
         map.parcels["g1"]!!.setTerrainLocal(11, 7, Terrain.WASSER)
         assertNull(map.frontierAt(11, 7))
-        // Kachel mitten in der Parzelle ist kein Rand
+        // A tile in the middle of the parcel is no edge
         assertNull(map.frontierAt(5, 5))
     }
 
     @Test
-    fun `bounds umschliessen alle Parzellen`() {
-        val map = mapMitZweiParzellen()
+    fun `bounds enclose all parcels`() {
+        val map = mapWithTwoParcels()
         val b = map.bounds()
         assertEquals(-12, b[0])
         assertEquals(0, b[1])
@@ -78,42 +78,42 @@ class OutdoorMapTest {
     }
 
     @Test
-    fun `JSON-Roundtrip erhaelt Gelaende Gebaeude und Requisiten`() {
-        val map = mapMitZweiParzellen()
+    fun `JSON round trip keeps terrain, buildings and props`() {
+        val map = mapWithTwoParcels()
         val g1 = map.parcels["g1"]!!
         g1.setTerrainLocal(2, 3, Terrain.WEG)
         g1.setTerrainLocal(4, 4, Terrain.WASSER)
         g1.props.add(Prop("p1", PropType.BRUNNEN, 6, 6, "Brunnen", colorSlot = 5))
         g1.npcIds.add("n1")
-        val haus = Building(
+        val house = Building(
             "b1", "Mühle", tx = 3, ty = 7, w = 3, h = 2,
-            stil = BuildingStyle.SCHEUNE, colorSlot = 2,
+            style = BuildingStyle.SCHEUNE, colorSlot = 2,
             targetRoomId = null, locked = true, lockHint = "Zugesperrt.",
         )
-        map.buildings[haus.id] = haus
-        g1.buildingIds.add(haus.id)
+        map.buildings[house.id] = house
+        g1.buildingIds.add(house.id)
 
-        val geladen = OutdoorMap.fromJson(map.toJson())!!
+        val loaded = OutdoorMap.fromJson(map.toJson())!!
 
-        assertEquals(map.parcels.keys, geladen.parcels.keys)
-        val g1Neu = geladen.parcels["g1"]!!
-        assertTrue(g1Neu.terrain.contentEquals(g1.terrain))
-        assertEquals(1, g1Neu.props.size)
-        assertEquals(listOf("n1"), g1Neu.npcIds)
-        assertEquals(listOf("b1"), g1Neu.buildingIds)
-        val hausNeu = geladen.buildings["b1"]!!
-        assertEquals(BuildingStyle.SCHEUNE, hausNeu.stil)
-        assertTrue(hausNeu.locked)
-        assertEquals("Zugesperrt.", hausNeu.lockHint)
-        assertNull(hausNeu.targetRoomId)
-        assertEquals(haus.doorTile(), hausNeu.doorTile())
+        assertEquals(map.parcels.keys, loaded.parcels.keys)
+        val g1New = loaded.parcels["g1"]!!
+        assertTrue(g1New.terrain.contentEquals(g1.terrain))
+        assertEquals(1, g1New.props.size)
+        assertEquals(listOf("n1"), g1New.npcIds)
+        assertEquals(listOf("b1"), g1New.buildingIds)
+        val houseNew = loaded.buildings["b1"]!!
+        assertEquals(BuildingStyle.SCHEUNE, houseNew.style)
+        assertTrue(houseNew.locked)
+        assertEquals("Zugesperrt.", houseNew.lockHint)
+        assertNull(houseNew.targetRoomId)
+        assertEquals(house.doorTile(), houseNew.doorTile())
     }
 
     @Test
-    fun `kaputtes JSON ergibt eine leere aber nutzbare Karte`() {
-        val geladen = OutdoorMap.fromJson(org.json.JSONObject("{\"parcels\": \"quatsch\"}"))
-        assertNotNull(geladen)
-        assertTrue(geladen!!.parcels.isEmpty())
+    fun `broken JSON yields an empty but usable map`() {
+        val loaded = OutdoorMap.fromJson(org.json.JSONObject("{\"parcels\": \"quatsch\"}"))
+        assertNotNull(loaded)
+        assertTrue(loaded!!.parcels.isEmpty())
         assertNull(OutdoorMap.fromJson(null))
     }
 }

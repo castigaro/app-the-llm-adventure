@@ -3,12 +3,12 @@ package com.appsonar.thellmadventure.render
 import kotlin.math.min
 
 /**
- * Die Kamera macht Räume größer als das Display möglich — das gab es bei
- * Kap-Krakenzahn nicht (dort war ein Raum immer exakt bildschirmgroß).
+ * The camera makes rooms larger than the display possible – that did not exist
+ * in Kap-Krakenzahn (there a room was always exactly screen-sized).
  *
- * [x]/[y] ist der Weltpunkt, der in der Viewport-Mitte liegt. Standard ist
- * Follow-Modus (weiches Nachziehen auf den Spieler); ein Ein-Finger-Drag
- * schaltet auf manuelles Schwenken um, bis [recenter] gerufen wird.
+ * [x]/[y] is the world point that lies at the viewport center. The default is
+ * follow mode (smooth tracking of the player); a one-finger drag
+ * switches to manual panning until [recenter] is called.
  */
 class Camera {
 
@@ -17,27 +17,27 @@ class Camera {
     var y = 0f
         private set
 
-    /** Effektiver Zoomfaktor Welt→Bildschirm (Basiszoom × Nutzer-Pinch). */
+    /** Effective zoom factor world→screen (base zoom × user pinch). */
     var zoom = 1f
 
-    /** Basiszoom = Displaydichte; der Pinch-Faktor bewegt sich relativ dazu. */
+    /** Base zoom = display density; the pinch factor moves relative to it. */
     var baseZoom = 0f
 
     var viewW = 0f
     var viewH = 0f
 
-    /** true, solange der Spieler manuell geschwenkt hat (Follow pausiert). */
+    /** true as long as the player has panned manually (follow paused). */
     var manualPan = false
         private set
 
-    /** Setzt die Kamera hart auf einen Weltpunkt (z. B. nach Raumwechsel). */
+    /** Snaps the camera to a world point (e.g. after a room change). */
     fun jumpTo(wx: Float, wy: Float) {
         x = wx
         y = wy
         manualPan = false
     }
 
-    /** Weiches Nachziehen Richtung Spieler; im Pan-Modus passiert nichts. */
+    /** Smooth tracking toward the player; in pan mode nothing happens. */
     fun follow(targetWx: Float, targetWy: Float, dtSeconds: Float) {
         if (manualPan) return
         val t = min(1f, dtSeconds * 4f)
@@ -45,22 +45,22 @@ class Camera {
         y += (targetWy - y) * t
     }
 
-    /** Manuelles Schwenken um einen Bildschirm-Delta (Finger-Drag). */
+    /** Manual panning by a screen delta (finger drag). */
     fun panBy(dxPx: Float, dyPx: Float) {
         manualPan = true
         x -= dxPx / zoom
         y -= dyPx / zoom
     }
 
-    /** Follow-Modus wieder aktivieren (Tipp zum Laufen oder „Zentrieren"-Chip). */
+    /** Re-enables follow mode (tap to walk or the „Zentrieren" chip). */
     fun recenter() {
         manualPan = false
     }
 
     /**
-     * Pinch-Zoom um einen Bildschirm-Fokuspunkt: Der Weltpunkt unter den
-     * Fingern bleibt stehen. Geklemmt auf [MIN_SCALE]..[MAX_SCALE] relativ
-     * zum Basiszoom.
+     * Pinch zoom around a screen focus point: the world point under the
+     * fingers stays in place. Clamped to [MIN_SCALE]..[MAX_SCALE] relative
+     * to the base zoom.
      */
     fun scaleBy(factor: Float, focusSx: Float, focusSy: Float) {
         if (baseZoom <= 0f) return
@@ -75,8 +75,8 @@ class Camera {
     }
 
     /**
-     * Klemmt die Kamera an die Raumgrenzen: Räume kleiner als der Viewport
-     * werden zentriert, größere scrollen ohne über den Rand hinauszulaufen.
+     * Clamps the camera to the room bounds: rooms smaller than the viewport
+     * are centered, larger ones scroll without running past the edge.
      */
     fun clampToRoom(roomW: Int, roomH: Int) {
         clampToBounds(
@@ -85,7 +85,7 @@ class Camera {
         )
     }
 
-    /** Klemmt die Kamera an beliebige Weltgrenzen (Außenkarte, Räume). */
+    /** Clamps the camera to arbitrary world bounds (outdoor map, rooms). */
     fun clampToBounds(minWx: Float, maxWx: Float, minWy: Float, maxWy: Float) {
         if (viewW <= 0f || viewH <= 0f || zoom <= 0f) return
         val margin = IsoMath.TILE_H
@@ -94,12 +94,12 @@ class Camera {
     }
 
     private fun clampAxis(value: Float, min: Float, max: Float, halfView: Float): Float {
-        // Passt der Raum komplett in den Viewport, wird zentriert.
+        // If the room fits completely into the viewport, it is centered.
         if (max - min <= 2f * halfView) return (min + max) / 2f
         return value.coerceIn(min + halfView, max - halfView)
     }
 
-    /** Bildschirm→Welt (für Touch-Picking). */
+    /** Screen→world (for touch picking). */
     fun worldXFromScreen(sx: Float): Float = (sx - viewW / 2f) / zoom + x
 
     fun worldYFromScreen(sy: Float): Float = (sy - viewH / 2f) / zoom + y

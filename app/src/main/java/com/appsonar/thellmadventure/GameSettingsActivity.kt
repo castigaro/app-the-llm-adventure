@@ -8,9 +8,9 @@ import com.appsonar.thellmadventure.databinding.ActivityGameSettingsBinding
 import kotlin.math.roundToInt
 
 /**
- * Spiel-Einstellungen: Musik, Geräusche, Lautstärken, Grafik und Vollbild-Standard.
- * BEWUSST getrennt von den App-Einstellungen (Provider/API-Key) — erreichbar
- * nur aus dem In-Game-Menü.
+ * Game settings: music, sounds, volumes, graphics and fullscreen default.
+ * DELIBERATELY separate from the app settings (provider/API key) – reachable
+ * only from the in-game menu.
  */
 class GameSettingsActivity : AppCompatActivity() {
 
@@ -40,7 +40,7 @@ class GameSettingsActivity : AppCompatActivity() {
         binding.sliderSfxVolume.value = sliderValue(AppSettings.sfxVolume(this))
         binding.sliderSfxVolume.addOnChangeListener { _, value, _ ->
             AppSettings.setSfxVolume(this, value / 100f)
-            Sfx.play(this, Sfx.TIPP) // gleich hören, wie laut es wird
+            Sfx.play(this, Sfx.TAP) // hear right away how loud it gets
         }
     }
 

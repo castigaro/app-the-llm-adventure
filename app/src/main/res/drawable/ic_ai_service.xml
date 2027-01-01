@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Statusleisten-Symbol: der Funke aus dem App-Icon, einfarbig -->
+<!-- Status bar icon: the spark from the app icon, monochrome -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

@@ -11,8 +11,8 @@ import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Skill
 
 /**
- * Adapter der minimierten Inventarleiste: nur Icons, Tap wählt einen
- * Gegenstand als aktiven „Benutze mit …"-Gegenstand.
+ * Adapter of the minimized inventory bar: icons only, a tap selects an
+ * item as the active "use with …" item.
  */
 class InventoryBarAdapter(
     private val onTap: (Item) -> Unit,
@@ -48,7 +48,7 @@ class InventoryBarAdapter(
     }
 }
 
-/** Zeilentypen des ausgeklappten Panels. */
+/** Row types of the expanded panel. */
 sealed class InventoryRow {
     class Header(val text: String) : InventoryRow()
     class ItemRow(val item: Item) : InventoryRow()
@@ -56,8 +56,8 @@ sealed class InventoryRow {
 }
 
 /**
- * Adapter des ausgeklappten, scrollbaren Panels: Icon + Name + Beschreibung,
- * mit Abschnitts-Überschriften für Gegenstände und Fähigkeiten.
+ * Adapter of the expanded, scrollable panel: icon + name + description,
+ * with section headings for items and skills.
  */
 class InventoryListAdapter(
     private val onItemTap: (Item) -> Unit,
@@ -94,13 +94,13 @@ class InventoryListAdapter(
             is InventoryRow.ItemRow -> (holder as RowHolder).bind(
                 row.item.icon,
                 row.item.name,
-                row.item.beschreibung,
+                row.item.description,
                 row.item.id == selectedId,
             ) { onItemTap(row.item) }
             is InventoryRow.SkillRow -> (holder as RowHolder).bind(
                 row.skill.icon,
                 row.skill.name,
-                row.skill.beschreibung,
+                row.skill.description,
                 selected = false,
                 onTap = null,
             )

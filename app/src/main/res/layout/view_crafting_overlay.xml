@@ -8,8 +8,8 @@
     android:focusable="true"
     android:visibility="gone">
 
-    <!-- Scrollbar, damit Ergebnistexte die Buttons nicht aus dem Bild schieben;
-         clickable, damit Tipps im Panel nicht das Overlay schließen. -->
+    <!-- Scrollable, so result texts do not push the buttons off screen;
+         clickable, so taps in the panel do not close the overlay. -->
     <ScrollView
         android:id="@+id/craftPanel"
         android:layout_width="wrap_content"
@@ -35,7 +35,7 @@
             android:textAppearance="?attr/textAppearanceSubtitle1"
             android:textStyle="bold" />
 
-        <!-- Werkbank: 3 Eingabe-Slots → Pfeil → Ergebnis -->
+        <!-- Workbench: 3 input slots → arrow → result -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -80,7 +80,7 @@
 
         </LinearLayout>
 
-        <!-- Ausgeschriebene Namen der eingelegten Gegenstände („Handspiegel + Feuerstein + …") -->
+        <!-- Spelled-out names of the inserted items („Handspiegel + Feuerstein + …") -->
         <TextView
             android:id="@+id/craftSlotNames"
             android:layout_width="wrap_content"
@@ -106,7 +106,7 @@
             android:textColor="#B0F5F1E6"
             android:textAppearance="?attr/textAppearanceCaption" />
 
-        <!-- Ergebnis-/Fehlertext der letzten Kombination (z. B. „unmöglich") -->
+        <!-- Result/error text of the last combination (e.g. „unmöglich") -->
         <TextView
             android:id="@+id/craftFeedback"
             android:layout_width="wrap_content"

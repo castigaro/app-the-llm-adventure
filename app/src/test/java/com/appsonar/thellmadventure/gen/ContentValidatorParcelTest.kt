@@ -17,7 +17,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class ContentValidatorParcelTest {
 
-    private fun worldMitKarte(): WorldState {
+    private fun worldWithMap(): WorldState {
         val world = WorldState()
         world.outdoor = OutdoorMap()
         return world
@@ -35,78 +35,78 @@ class ContentValidatorParcelTest {
         }
 
     @Test
-    fun `Gelaendezeilen werden gepolstert und unbekannte Zeichen werden Gras`() {
-        val world = worldMitKarte()
+    fun `terrain rows are padded and unknown symbols become grass`() {
+        val world = worldWithMap()
         val json = parcelJson {
             put("gelaende", JSONArray().apply {
-                put("~~X")            // zu kurz, unbekanntes Zeichen
-                put("wwwwwwwwwwwwwww") // zu lang
-                // die übrigen Zeilen fehlen komplett
+                put("~~X")            // too short, unknown symbol
+                put("wwwwwwwwwwwwwww") // too long
+                // the remaining rows are missing entirely
             })
         }
         val parcel = ContentValidator.buildParcel(json, world, 0, 0)
 
         assertEquals(Terrain.WASSER, parcel.terrainLocal(0, 0))
-        assertEquals(Terrain.GRAS, parcel.terrainLocal(2, 0))  // 'X' → Gras
-        assertEquals(Terrain.GRAS, parcel.terrainLocal(3, 0))  // fehlend → Gras
-        assertEquals(Terrain.WEG, parcel.terrainLocal(11, 1))  // gekürzt auf 12
-        assertEquals(Terrain.GRAS, parcel.terrainLocal(5, 5))  // fehlende Zeile → Gras
+        assertEquals(Terrain.GRAS, parcel.terrainLocal(2, 0))  // 'X' → grass
+        assertEquals(Terrain.GRAS, parcel.terrainLocal(3, 0))  // missing → grass
+        assertEquals(Terrain.WEG, parcel.terrainLocal(11, 1))  // truncated to 12
+        assertEquals(Terrain.GRAS, parcel.terrainLocal(5, 5))  // missing row → grass
     }
 
     @Test
-    fun `Nahtkante wird an begehbaren Nachbarn angepasst`() {
-        val world = worldMitKarte()
-        // Bestehender Nachbar westlich: komplett Gras (Ostkante offen)
+    fun `seam edge is adapted to walkable neighbors`() {
+        val world = worldWithMap()
+        // Existing neighbor to the west: all grass (east edge open)
         world.outdoor!!.addParcel(Parcel("g1", -1, 0, "Wiese"))
-        // Neue Parzelle: Westkante komplett Wasser
+        // New parcel: west edge all water
         val json = parcelJson {
             put("gelaende", JSONArray().apply { repeat(12) { put("~ggggggggggg") } })
         }
         val parcel = ContentValidator.buildParcel(json, world, 0, 0)
 
-        // Mindestens GATE_BREITE zusammenhängende Westkacheln wurden begehbar geschnitten
-        val begehbar = (0 until 12).count { parcel.terrainLocal(0, it).begehbar }
-        assertTrue("Naht braucht ein Tor, begehbar=$begehbar", begehbar >= 3)
-        // Das Tor ist beidseitig nutzbar
-        val tor = (0 until 12).first { parcel.terrainLocal(0, it).begehbar }
-        assertTrue(world.outdoor!!.walkable(0, tor))
-        assertTrue(world.outdoor!!.walkable(-1, tor))
+        // At least GATE_WIDTH contiguous west tiles were cut walkable
+        val walkable = (0 until 12).count { parcel.terrainLocal(0, it).walkable }
+        assertTrue("Naht braucht ein Tor, begehbar=$walkable", walkable >= 3)
+        // The gate is usable from both sides
+        val gate = (0 until 12).first { parcel.terrainLocal(0, it).walkable }
+        assertTrue(world.outdoor!!.walkable(0, gate))
+        assertTrue(world.outdoor!!.walkable(-1, gate))
     }
 
     @Test
-    fun `geschlossenes Nachbarufer laesst die Naht zu`() {
-        val world = worldMitKarte()
-        // Nachbar westlich mit komplett unbegehbarer Ostkante (Felswand)
-        val nachbar = Parcel("g1", -1, 0, "Klippen")
-        for (ly in 0 until 12) nachbar.setTerrainLocal(11, ly, Terrain.FELS)
-        world.outdoor!!.addParcel(nachbar)
+    fun `closed neighbor shore keeps the seam shut`() {
+        val world = worldWithMap()
+        // Neighbor to the west with a completely unwalkable east edge (rock wall)
+        val neighbor = Parcel("g1", -1, 0, "Klippen")
+        for (ly in 0 until 12) neighbor.setTerrainLocal(11, ly, Terrain.FELS)
+        world.outdoor!!.addParcel(neighbor)
 
         val json = parcelJson {
             put("gelaende", JSONArray().apply { repeat(12) { put("~ggggggggggg") } })
         }
         val parcel = ContentValidator.buildParcel(json, world, 0, 0)
 
-        // Kein Tor erzwungen — die Westkante bleibt Wasser
-        assertTrue((0 until 12).none { parcel.terrainLocal(0, it).begehbar })
+        // No gate forced – the west edge stays water
+        assertTrue((0 until 12).none { parcel.terrainLocal(0, it).walkable })
     }
 
     @Test
-    fun `Wasseranteil wird auf den Mindestanteil begehbaren Gelaendes begrenzt`() {
-        val world = worldMitKarte()
+    fun `water share is limited by the minimum share of walkable terrain`() {
+        val world = worldWithMap()
         val json = parcelJson {
             put("gelaende", JSONArray().apply { repeat(12) { put("~~~~~~~~~~~~") } })
         }
         val parcel = ContentValidator.buildParcel(json, world, 0, 0)
 
-        val begehbar = (0 until 12 * 12).count {
-            Terrain.fromZeichen(parcel.terrain[it])?.begehbar == true
+        val walkable = (0 until 12 * 12).count {
+            Terrain.fromSymbol(parcel.terrain[it])?.walkable == true
         }
-        assertTrue(begehbar >= (144 * Limits.MIN_BEGEHBAR_ANTEIL).toInt())
+        assertTrue(walkable >= (144 * Limits.MIN_WALKABLE_SHARE).toInt())
     }
 
     @Test
-    fun `Gebaeude werden geklemmt und ihre Eingangskachel freigeschnitten`() {
-        val world = worldMitKarte()
+    fun `buildings are clamped and their entrance tile is cut free`() {
+        val world = worldWithMap()
         val json = parcelJson {
             put("gelaende", JSONArray().apply { repeat(12) { put("~~~~~~~~~~~~") } })
             put("gebaeude", JSONArray()
@@ -120,18 +120,18 @@ class ContentValidatorParcelTest {
         val parcel = ContentValidator.buildParcel(json, world, 0, 0)
 
         assertEquals(1, parcel.buildingIds.size)
-        val haus = world.outdoor!!.buildings[parcel.buildingIds.first()]!!
-        // Grundriss geklemmt auf 2..3 und in die Parzelle (mit Rand)
-        assertTrue(haus.w in 2..3 && haus.h in 2..3)
-        assertTrue(haus.tx >= 1 && haus.tx + haus.w <= 11)
-        // Die Eingangskachel wurde begehbar geschnitten
-        val tuer = haus.doorTile()
-        assertTrue(world.outdoor!!.walkable(tuer.first, tuer.second))
+        val house = world.outdoor!!.buildings[parcel.buildingIds.first()]!!
+        // Footprint clamped to 2..3 and into the parcel (with margin)
+        assertTrue(house.w in 2..3 && house.h in 2..3)
+        assertTrue(house.tx >= 1 && house.tx + house.w <= 11)
+        // The entrance tile was cut walkable
+        val door = house.doorTile()
+        assertTrue(world.outdoor!!.walkable(door.first, door.second))
     }
 
     @Test
-    fun `Requisiten nur auf begehbarem freiem Gelaende`() {
-        val world = worldMitKarte()
+    fun `props only on walkable free terrain`() {
+        val world = worldWithMap()
         val json = parcelJson {
             put("gelaende", JSONArray().apply {
                 put("~ggggggggggg")
@@ -147,15 +147,15 @@ class ContentValidatorParcelTest {
         val parcel = ContentValidator.buildParcel(json, world, 0, 0)
 
         assertEquals(1, parcel.props.size)
-        val brunnen = parcel.props.first()
-        assertEquals("Brunnen", brunnen.name)
-        // Lokale (5,5) wurde zur globalen Kachel
-        assertEquals(5 to 5, brunnen.tx to brunnen.ty)
+        val fountain = parcel.props.first()
+        assertEquals("Brunnen", fountain.name)
+        // Local (5,5) became the global tile
+        assertEquals(5 to 5, fountain.tx to fountain.ty)
     }
 
     @Test
-    fun `Figuren landen auf freien Kacheln mit Parzellen-Id als Ort`() {
-        val world = worldMitKarte()
+    fun `characters land on free tiles with the parcel id as location`() {
+        val world = worldWithMap()
         val json = parcelJson {
             put("figuren", JSONArray().put(JSONObject().apply {
                 put("name", "Wanderin"); put("rolle", "Botin"); put("charakterkarte", "Eilig.")
@@ -172,28 +172,28 @@ class ContentValidatorParcelTest {
     }
 
     @Test
-    fun `Zusammenhang wird ueber die ganze Karte erzwungen`() {
-        val world = worldMitKarte()
+    fun `connectivity is enforced across the whole map`() {
+        val world = worldWithMap()
         world.outdoor!!.addParcel(Parcel("g1", -1, 0, "Wiese"))
-        // Neue Parzelle: eine Wasserwand trennt die Westkante vom Rest
+        // New parcel: a water wall separates the west edge from the rest
         val json = parcelJson {
             put("gelaende", JSONArray().apply { repeat(12) { put("g~gggggggggg") } })
         }
         val parcel = ContentValidator.buildParcel(json, world, 0, 0)
 
-        // Vom Nachbartor aus muss die Parzellenmitte erreichbar sein
-        val tor = (0 until 12).first { parcel.terrainLocal(0, it).begehbar }
+        // The parcel center must be reachable from the neighbor gate
+        val gate = (0 until 12).first { parcel.terrainLocal(0, it).walkable }
         val b = world.outdoor!!.bounds()
-        val pfad = Pathfinder.findPath(
+        val path = Pathfinder.findPath(
             b[0], b[1], b[2], b[3], world.outdoor!!::walkable,
-            0 to tor, 6 to 6,
+            0 to gate, 6 to 6,
         )
-        assertTrue("Tor muss die Mitte erreichen", pfad.isNotEmpty())
+        assertTrue("Tor muss die Mitte erreichen", path.isNotEmpty())
     }
 
     @Test
-    fun `doppelte Parzelle am selben Raster wird abgewiesen`() {
-        val world = worldMitKarte()
+    fun `duplicate parcel at the same grid cell is rejected`() {
+        val world = worldWithMap()
         ContentValidator.buildParcel(parcelJson(), world, 0, 0)
         val result = runCatching { ContentValidator.buildParcel(parcelJson(), world, 0, 0) }
         assertTrue(result.isFailure)

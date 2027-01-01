@@ -18,12 +18,12 @@ class GoalCheckerTest {
     private fun saveWithGoal(goal: SecretGoal): GameSave {
         val world = WorldState()
         world.addRoom(Room("r1", "Start", 6, 4))
-        world.story = Story("T", "P", geheimesZiel = goal)
+        world.story = Story("T", "P", secretGoal = goal)
         return GameSave(name = "Test", world = world, roomId = "r1")
     }
 
     @Test
-    fun `besitze_item ist erst erfuellt wenn das Item im Inventar liegt`() {
+    fun `besitze_item is met only once the item is in the inventory`() {
         val save = saveWithGoal(SecretGoal(GoalType.BESITZE_ITEM, "i1"))
         val item = Item("i1", "Kernschlüssel", holder = "versteckt")
         save.world.addItem(item)
@@ -34,7 +34,7 @@ class GoalCheckerTest {
     }
 
     @Test
-    fun `erreiche_raum ist erfuellt wenn der Spieler dort steht`() {
+    fun `erreiche_raum is met when the player stands there`() {
         val save = saveWithGoal(SecretGoal(GoalType.ERREICHE_RAUM, "r9"))
         assertFalse(GoalChecker.isReached(save))
         save.roomId = "r9"
@@ -42,8 +42,8 @@ class GoalCheckerTest {
     }
 
     @Test
-    fun `zustand_gesetzt ist erfuellt wenn die Requisite den Zustand hat`() {
-        val save = saveWithGoal(SecretGoal(GoalType.ZUSTAND_GESETZT, "p1", zustandKey = "an"))
+    fun `zustand_gesetzt is met when the prop has the state`() {
+        val save = saveWithGoal(SecretGoal(GoalType.ZUSTAND_GESETZT, "p1", stateKey = "an"))
         save.world.room("r1")!!.props.add(Prop("p1", PropType.TERMINAL, 1, 1, "Terminal"))
         assertFalse(GoalChecker.isReached(save))
         save.world.room("r1")!!.props.first().states["an"] = true
@@ -51,7 +51,7 @@ class GoalCheckerTest {
     }
 
     @Test
-    fun `ein beendetes Spiel meldet das Ziel nicht erneut`() {
+    fun `a finished game does not report the goal again`() {
         val save = saveWithGoal(SecretGoal(GoalType.ERREICHE_RAUM, "r1"))
         assertTrue(GoalChecker.isReached(save))
         save.finished = true
@@ -59,24 +59,24 @@ class GoalCheckerTest {
     }
 
     @Test
-    fun `erreiche_raum versteht draussen auch Parzellen-Ids`() {
+    fun `erreiche_raum also understands parcel ids outdoors`() {
         val save = saveWithGoal(SecretGoal(GoalType.ERREICHE_RAUM, "g1"))
         val outdoor = com.appsonar.thellmadventure.world.OutdoorMap()
         outdoor.addParcel(com.appsonar.thellmadventure.world.Parcel("g1", 0, 0, "Wiese"))
         save.world.outdoor = outdoor
 
-        // Noch im Raum r1 → nicht erfüllt
+        // Still in room r1 → not met
         assertFalse(GoalChecker.isReached(save))
 
-        save.roomId = com.appsonar.thellmadventure.data.GameSave.ORT_DRAUSSEN
+        save.roomId = com.appsonar.thellmadventure.data.GameSave.PLACE_OUTDOORS
         save.ptx = 5
         save.pty = 5
         assertTrue(GoalChecker.isReached(save))
     }
 
     @Test
-    fun `zustand_gesetzt findet auch Requisiten draussen`() {
-        val save = saveWithGoal(SecretGoal(GoalType.ZUSTAND_GESETZT, "p9", zustandKey = "an"))
+    fun `zustand_gesetzt also finds props outdoors`() {
+        val save = saveWithGoal(SecretGoal(GoalType.ZUSTAND_GESETZT, "p9", stateKey = "an"))
         val outdoor = com.appsonar.thellmadventure.world.OutdoorMap()
         val parcel = com.appsonar.thellmadventure.world.Parcel("g1", 0, 0, "Wiese")
         parcel.props.add(Prop("p9", PropType.HEBEL, 4, 4, "Hebel"))

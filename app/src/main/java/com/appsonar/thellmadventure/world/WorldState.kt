@@ -4,14 +4,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Der wachsende, manifestierte Weltzustand eines Durchlaufs: alles, was die
- * KI je erschaffen hat, plus die Faktenliste als Gedächtnis. Einmal Erzeugtes
- * bleibt bis zum Spielende bestehen (Manifestierung) — nur einzelne
- * Eigenschaften (Zustände, Aufenthaltsorte) ändern sich.
+ * The growing, manifested world state of a run: everything the AI has ever
+ * created, plus the fact list as memory. Whatever has been created once
+ * persists until the end of the game (manifestation) – only individual
+ * properties (states, locations) change.
  *
- * Die ID-Vergabe läuft über Zähler pro Präfix (r=Raum, p=Requisite, n=Figur,
- * i=Gegenstand, c=Rezept, s=Fähigkeit, m=Melodie, f=Fakt), damit IDs auch
- * nach Laden eindeutig bleiben.
+ * IDs are assigned through counters per prefix (r=room, p=prop, n=figure,
+ * i=item, c=recipe, s=skill, m=melody, f=fact), so that IDs stay unique
+ * even after loading.
  */
 class WorldState {
 
@@ -22,16 +22,16 @@ class WorldState {
     val skills = LinkedHashMap<String, Skill>()
     val melodies = LinkedHashMap<String, MelodySpec>()
 
-    /** Die Außenkarte; null nur bei Spielständen aus der Zeit vor der Außenwelt. */
+    /** The outdoor map; null only for save games from before the outdoor world. */
     var outdoor: OutdoorMap? = null
 
-    /** Knappe Fakt-Strings inkl. ID, z. B. "f13 p2 aktiviert". Append-only. */
+    /** Short fact strings incl. ID, e.g. "f13 p2 aktiviert". Append-only. */
     val facts = mutableListOf<String>()
 
     /**
-     * Gecachte Ergebnisse von Objekt-Interaktionen: Schlüssel "propId|itemId"
-     * → Ergebnistext. Einmal beurteilt, wird die Interaktion deterministisch
-     * wiederholt (kein weiterer KI-Aufruf, keine erneuten Effekte).
+     * Cached results of object interactions: key "propId|itemId"
+     * → result text. Once judged, the interaction is repeated
+     * deterministically (no further AI call, no repeated effects).
      */
     val mutationCache = LinkedHashMap<String, String>()
 
@@ -39,14 +39,14 @@ class WorldState {
 
     private val counters = HashMap<String, Int>()
 
-    /** Nächste freie Kurz-ID für ein Präfix, z. B. nextId("r") → "r5". */
+    /** Next free short ID for a prefix, e.g. nextId("r") → "r5". */
     fun nextId(prefix: String): String {
         val next = (counters[prefix] ?: 0) + 1
         counters[prefix] = next
         return "$prefix$next"
     }
 
-    /** Hängt einen Fakt an und gibt ihn inklusive vergebener ID zurück. */
+    /** Appends a fact and returns it including the assigned ID. */
     fun addFact(text: String): String {
         val fact = "${nextId("f")} $text"
         facts.add(fact)
@@ -72,26 +72,26 @@ class WorldState {
         return recipes.firstOrNull { Recipe.key(it.inputs) == key }
     }
 
-    /** Gegenstände im Spieler-Inventar, in Erwerbsreihenfolge. */
+    /** Items in the player's inventory, in order of acquisition. */
     fun inventory(): List<Item> = items.values.filter { it.holder == Item.HOLDER_INVENTORY }
 
-    /** Alle Requisiten der Welt: Innenräume UND Außenparzellen. */
+    /** All props of the world: interiors AND outdoor parcels. */
     fun allProps(): Sequence<Prop> =
         rooms.values.asSequence().flatMap { it.props.asSequence() } +
             (outdoor?.allProps() ?: emptySequence())
 
-    /** Requisiten eines Orts (Raum-Id oder Parzellen-Id). */
-    fun ortProps(ortId: String): List<Prop> =
-        rooms[ortId]?.props ?: outdoor?.parcels?.get(ortId)?.props ?: emptyList()
+    /** Props of a place (room id or parcel id). */
+    fun placeProps(placeId: String): List<Prop> =
+        rooms[placeId]?.props ?: outdoor?.parcels?.get(placeId)?.props ?: emptyList()
 
-    /** Anzeigename eines Orts (Raum oder Parzelle), null wenn unbekannt. */
-    fun ortName(ortId: String): String? =
-        rooms[ortId]?.name ?: outdoor?.parcels?.get(ortId)?.name
+    /** Display name of a place (room or parcel), null if unknown. */
+    fun placeName(placeId: String): String? =
+        rooms[placeId]?.name ?: outdoor?.parcels?.get(placeId)?.name
 
-    /** Zahl aller Orte (Innenräume + Parzellen) — Grundlage fürs Ziel-Pacing. */
-    fun orteCount(): Int = rooms.size + (outdoor?.parcels?.size ?: 0)
+    /** Number of all places (interiors + parcels) – basis for goal pacing. */
+    fun placeCount(): Int = rooms.size + (outdoor?.parcels?.size ?: 0)
 
-    /** Die Requisite, die einen Gegenstand birgt (oder null). */
+    /** The prop that holds an item (or null). */
     fun propHolding(itemId: String): Prop? {
         val item = items[itemId] ?: return null
         if (!item.holder.startsWith("prop:")) return null

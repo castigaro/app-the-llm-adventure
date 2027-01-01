@@ -27,130 +27,130 @@ import kotlin.math.floor
 import kotlin.math.hypot
 
 /**
- * Die isometrische Spielfläche. Wie Kap-Krakenzahns SceneView eine reine
- * View/Canvas-Lösung — aber mit Kachel-Pfadfindung und einer Kamera, sodass
- * Räume größer als das Display sein können: Tippen = laufen/interagieren,
- * Ziehen = Ansicht schwenken.
+ * The isometric playing field. Like Kap-Krakenzahn's SceneView a pure
+ * View/Canvas solution – but with tile pathfinding and a camera, so that
+ * rooms can be larger than the display: tap = walk/interact,
+ * drag = pan the view.
  *
- * Zwei Szenen teilen sich dieselbe Mechanik: ein [Room] (Innenraum, lokale
- * Kacheln ab 0,0) oder die [OutdoorMap] (Außenkarte, GLOBALE Kacheln, auch
- * negativ). Dank der linearen Iso-Mathematik brauchen Pfadfindung,
- * Treffer-Tests und Malreihenfolge keinerlei Sonderfälle — nur Begehbarkeit
- * und Grenzen kommen aus der jeweiligen Szene.
+ * Two scenes share the same mechanics: a [Room] (interior, local
+ * tiles from 0,0) or the [OutdoorMap] (outdoor map, GLOBAL tiles, also
+ * negative). Thanks to the linear iso math, pathfinding,
+ * hit tests and paint order need no special cases at all – only walkability
+ * and bounds come from the respective scene.
  *
- * Performance: Das statische Gelände (Boden, Wände bzw. Parzellen-Terrain)
- * wird je Ort einmal in ein [Picture] aufgenommen und danach nur noch
- * abgespielt; die Animationsschleife tickt gestuft ([FrameGate]) — volle
- * Bildrate nur bei Bewegung, gemächlicher Takt für Atmen, Feuer und Nebel,
- * völliger Stillstand bei [einfach]er Grafik ohne sichtbare Animation.
+ * Performance: the static terrain (floor, walls or parcel terrain) is
+ * recorded into a [Picture] once per location and only played back
+ * afterwards; the animation loop ticks in stages ([FrameGate]) – full
+ * frame rate only while moving, a leisurely pace for breathing, fire and fog,
+ * complete standstill with [simple] graphics and no visible animation.
  */
 class IsoView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
     interface Listener {
-        /** Spieler ist bei einer Requisite angekommen. */
+        /** The player has reached a prop. */
         fun onPropReached(prop: Prop)
 
-        /** Spieler steht auf einer Türkachel (Innenraum). */
+        /** The player stands on a door tile (interior). */
         fun onDoorReached(door: Door)
 
-        /** Spieler ist bei einer Figur angekommen. */
+        /** The player has reached a character. */
         fun onNpcReached(npc: Npc) {}
 
-        /** Spieler steht vor der Eingangstür eines Gebäudes (Außenkarte). */
+        /** The player stands in front of a building's entrance door (outdoor map). */
         fun onBuildingReached(building: Building) {}
 
-        /** Spieler steht an einem Nebelrand — dahinter fehlt Parzelle (gx,gy). */
+        /** The player stands at a fog edge – parcel (gx,gy) is missing beyond it. */
         fun onFrontierReached(gx: Int, gy: Int) {}
 
-        /** Leere Kachel angetippt (nur Laufen). */
+        /** Empty tile tapped (walking only). */
         fun onWalkOnly() {}
 
-        /** Ziel ist unerreichbar (kein Pfad). */
+        /** The target is unreachable (no path). */
         fun onBlockedTarget() {}
 
-        /** Die Spielfigur setzt auf dieser Kachel einen Fuß auf (fürs Schrittgeräusch). */
-        fun onSchritt(tx: Int, ty: Int) {}
+        /** The player character puts a foot down on this tile (for the footstep sound). */
+        fun onFootstep(tx: Int, ty: Int) {}
 
-        /** Kamera-Schwenkmodus betreten/verlassen (für den „Zentrieren"-Chip). */
+        /** Camera pan mode entered/left (for the „Zentrieren" chip). */
         fun onPanModeChanged(panning: Boolean) {}
     }
 
-    /** Wohin der aktuelle Lauf führt — wird bei Ankunft aufgelöst. */
-    private sealed interface Ziel {
-        class ZuProp(val prop: Prop) : Ziel
-        class ZuDoor(val door: Door) : Ziel
-        class ZuNpc(val npc: Npc) : Ziel
-        class ZuGebaeude(val building: Building) : Ziel
-        class ZuNebel(val gx: Int, val gy: Int) : Ziel
+    /** Where the current walk leads – resolved on arrival. */
+    private sealed interface Goal {
+        class ToProp(val prop: Prop) : Goal
+        class ToDoor(val door: Door) : Goal
+        class ToNpc(val npc: Npc) : Goal
+        class ToBuilding(val building: Building) : Goal
+        class ToFog(val gx: Int, val gy: Int) : Goal
     }
 
-    private sealed interface Szene {
-        class Raum(val room: Room) : Szene
-        class Karte(val map: OutdoorMap) : Szene
+    private sealed interface Scene {
+        class RoomScene(val room: Room) : Scene
+        class MapScene(val map: OutdoorMap) : Scene
     }
 
     var listener: Listener? = null
 
     val camera = Camera()
 
-    /** Aussehen der Spielfigur (aus dem Vokabular; später aus der Story). */
+    /** Look of the player character (from the vocabulary; later from the story). */
     var playerLook = Look()
 
-    /** Nachschlagefunktion für Figuren (aus dem WorldState). */
+    /** Lookup function for characters (from the WorldState). */
     var npcProvider: (String) -> Npc? = { null }
 
-    private var szene: Szene? = null
+    private var scene: Scene? = null
 
-    // Spielerposition in kontinuierlichen Kachel-Koordinaten (Mitte = i+0.5).
+    // Player position in continuous tile coordinates (centre = i+0.5).
     private var px = 0.5f
     private var py = 0.5f
 
     private val path = ArrayDeque<Pair<Int, Int>>()
-    private var ziel: Ziel? = null
+    private var goal: Goal? = null
     private var facingRight = true
-    private var vonHinten = false
-    private var letzteBewegung = 0L
+    private var fromBehind = false
+    private var lastMotion = 0L
     private var walkPhase = 0f
     private var lastFrame = 0L
     private val startTime = System.currentTimeMillis()
 
-    private val walkSpeed = 3.2f // Kacheln pro Sekunde
+    private val walkSpeed = 3.2f // tiles per second
 
-    // Picture-Caches des statischen Untergrunds (Terrain bzw. Boden+Wände).
-    // In-Memory, an die gebundene Szene geknüpft — nie serialisiert.
+    // Picture caches of the static ground (terrain or floor+walls).
+    // In memory, tied to the bound scene – never serialised.
     private class CachedPicture(val picture: Picture, val offX: Float, val offY: Float)
 
     private val parcelPictures = HashMap<String, CachedPicture>()
-    private var parcelCacheStand = -1
+    private var parcelCacheState = -1
     private var roomPicture: CachedPicture? = null
-    private var roomStand = 0
-    private var raumlicht: Raumlicht? = null
-    private var schmuck: Kartenschmuck? = null
-    private val stimmung = Bildstimmung()
-    private val sicht = FloatArray(4)
+    private var roomState = 0
+    private var roomLight: RoomLight? = null
+    private var mapDecor: MapDecor? = null
+    private val mood = SceneMood()
+    private val view = FloatArray(4)
 
-    /** Sparsame Darstellung: kein Licht, keine Teilchen, keine Ruhebewegung. */
-    var einfach: Boolean = false
+    /** Frugal rendering: no light, no particles, no idle motion. */
+    var simple: Boolean = false
         set(value) {
             if (field == value) return
             field = value
             invalidate()
         }
 
-    // Kurze Übergänge: Aufblenden eines neuen Orts, Tipp-Ring, Lichten des Nebels.
-    private var aufgeblendetAb = 0L
-    private var tippAb = 0L
-    private var tippX = 0f
-    private var tippY = 0f
-    private val bekannteParzellen = HashSet<String>()
-    private var gelichtet: Parcel? = null
-    private var gelichtetAb = 0L
+    // Short transitions: fade-in of a new location, tap ring, lifting of the fog.
+    private var fadedInAt = 0L
+    private var tapAt = 0L
+    private var tapX = 0f
+    private var tapY = 0f
+    private val knownParcels = HashSet<String>()
+    private var cleared: Parcel? = null
+    private var clearedAt = 0L
 
     private val ambientTick = Runnable { postInvalidateOnAnimation() }
 
-    // Touch-Unterscheidung Tipp vs. Schwenken vs. Pinch-Zoom
+    // Touch distinction tap vs. pan vs. pinch zoom
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -172,52 +172,52 @@ class IsoView @JvmOverloads constructor(
         },
     )
 
-    /** Erlaubt der Activity, die Animationsschleife bei onPause anzuhalten. */
+    /** Lets the Activity pause the animation loop in onPause. */
     var animate: Boolean = true
         set(value) {
             field = value
             if (value) postInvalidateOnAnimation() else removeCallbacks(ambientTick)
         }
 
-    /** Bindet einen Raum und setzt den Spieler ohne Animation auf [startTile]. */
+    /** Binds a room and places the player on [startTile] without animation. */
     fun bind(room: Room, startTile: Pair<Int, Int>) {
-        bindSzene(Szene.Raum(room), startTile)
+        bindScene(Scene.RoomScene(room), startTile)
     }
 
-    /** Bindet die Außenkarte; [startTile] ist eine GLOBALE Kachel. */
-    fun bindKarte(map: OutdoorMap, startTile: Pair<Int, Int>) {
-        bindSzene(Szene.Karte(map), startTile)
+    /** Binds the outdoor map; [startTile] is a GLOBAL tile. */
+    fun bindMap(map: OutdoorMap, startTile: Pair<Int, Int>) {
+        bindScene(Scene.MapScene(map), startTile)
     }
 
-    /** Wirft die Terrain-Pictures weg (nach dem Manifestieren neuer Parzellen). */
-    fun kartenCacheLeeren() {
+    /** Discards the terrain pictures (after new parcels have manifested). */
+    fun clearMapCache() {
         parcelPictures.clear()
-        parcelCacheStand = -1
-        (szene as? Szene.Karte)?.map?.parcels?.values?.toList()?.forEach { parcel ->
-            if (bekannteParzellen.add(parcel.id)) {
-                gelichtet = parcel
-                gelichtetAb = System.currentTimeMillis()
+        parcelCacheState = -1
+        (scene as? Scene.MapScene)?.map?.parcels?.values?.toList()?.forEach { parcel ->
+            if (knownParcels.add(parcel.id)) {
+                cleared = parcel
+                clearedAt = System.currentTimeMillis()
             }
         }
         invalidate()
     }
 
-    private fun bindSzene(neu: Szene, startTile: Pair<Int, Int>) {
-        szene = neu
+    private fun bindScene(newScene: Scene, startTile: Pair<Int, Int>) {
+        scene = newScene
         px = startTile.first + 0.5f
         py = startTile.second + 0.5f
         path.clear()
-        ziel = null
+        goal = null
         parcelPictures.clear()
-        parcelCacheStand = -1
+        parcelCacheState = -1
         roomPicture = null
-        raumlicht = null
-        schmuck = null
-        gelichtet = null
-        vonHinten = false
-        bekannteParzellen.clear()
-        (neu as? Szene.Karte)?.map?.parcels?.keys?.toList()?.let(bekannteParzellen::addAll)
-        aufgeblendetAb = System.currentTimeMillis()
+        roomLight = null
+        mapDecor = null
+        cleared = null
+        fromBehind = false
+        knownParcels.clear()
+        (newScene as? Scene.MapScene)?.map?.parcels?.keys?.toList()?.let(knownParcels::addAll)
+        fadedInAt = System.currentTimeMillis()
         camera.jumpTo(IsoMath.worldX(px, py), IsoMath.worldY(px, py))
         clampCamera()
         listener?.onPanModeChanged(false)
@@ -226,32 +226,32 @@ class IsoView @JvmOverloads constructor(
 
     fun playerTile(): Pair<Int, Int> = floor(px).toInt() to floor(py).toInt()
 
-    /** Follow-Modus wieder aktivieren (Chip „Zentrieren"). */
+    /** Re-enable follow mode (chip „Zentrieren"). */
     fun recenterCamera() {
         camera.recenter()
         listener?.onPanModeChanged(false)
         postInvalidateOnAnimation()
     }
 
-    // ---- Szenen-Zugriffe -------------------------------------------------------
+    // ---- Scene access ----------------------------------------------------------
 
-    private fun walkableAt(tx: Int, ty: Int): Boolean = when (val s = szene) {
-        is Szene.Raum -> s.room.walkable(tx, ty)
-        is Szene.Karte -> s.map.walkable(tx, ty)
+    private fun walkableAt(tx: Int, ty: Int): Boolean = when (val s = scene) {
+        is Scene.RoomScene -> s.room.walkable(tx, ty)
+        is Scene.MapScene -> s.map.walkable(tx, ty)
         null -> false
     }
 
-    /** Pfadgrenzen [minX, minY, maxXExkl, maxYExkl] der aktuellen Szene. */
-    private fun pathBounds(): IntArray = when (val s = szene) {
-        is Szene.Raum -> intArrayOf(0, 0, s.room.w, s.room.h)
-        is Szene.Karte -> s.map.bounds()
+    /** Path bounds [minX, minY, maxXExcl, maxYExcl] of the current scene. */
+    private fun pathBounds(): IntArray = when (val s = scene) {
+        is Scene.RoomScene -> intArrayOf(0, 0, s.room.w, s.room.h)
+        is Scene.MapScene -> s.map.bounds()
         null -> intArrayOf(0, 0, 0, 0)
     }
 
     private fun clampCamera() {
-        when (val s = szene) {
-            is Szene.Raum -> camera.clampToRoom(s.room.w, s.room.h)
-            is Szene.Karte -> {
+        when (val s = scene) {
+            is Scene.RoomScene -> camera.clampToRoom(s.room.w, s.room.h)
+            is Scene.MapScene -> {
                 val b = s.map.bounds()
                 camera.clampToBounds(
                     IsoMath.boundsMinX(b[0], b[3]),
@@ -267,7 +267,7 @@ class IsoView @JvmOverloads constructor(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         camera.viewW = w.toFloat()
         camera.viewH = h.toFloat()
-        // Basiszoom = Displaydichte; ein bereits gepinchter Faktor bleibt erhalten.
+        // Base zoom = display density; an already pinched factor is kept.
         val relative = if (camera.baseZoom > 0f) camera.zoom / camera.baseZoom else 1f
         camera.baseZoom = resources.displayMetrics.density
         camera.zoom = camera.baseZoom * relative.coerceIn(Camera.MIN_SCALE, Camera.MAX_SCALE)
@@ -284,8 +284,8 @@ class IsoView @JvmOverloads constructor(
                 multiTouch = false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                // Ab dem zweiten Finger zählt die Geste als Pinch — kein Tap,
-                // kein Ein-Finger-Schwenk mehr bis zum nächsten ACTION_DOWN.
+                // From the second finger on the gesture counts as a pinch – no tap,
+                // no one-finger pan any more until the next ACTION_DOWN.
                 multiTouch = true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -306,7 +306,7 @@ class IsoView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP -> {
                 if (!panning && !multiTouch) handleTap(event.x, event.y)
-                // Finger weg: Geste beendet, die Schleife darf zur Ruhe kommen.
+                // Finger lifted: gesture over, the loop may come to rest.
                 panning = false
                 multiTouch = false
             }
@@ -315,29 +315,29 @@ class IsoView @JvmOverloads constructor(
     }
 
     private fun handleTap(sx: Float, sy: Float) {
-        val s = szene ?: return
+        val s = scene ?: return
         val wx = camera.worldXFromScreen(sx)
         val wy = camera.worldYFromScreen(sy)
-        tippX = wx
-        tippY = wy
-        tippAb = System.currentTimeMillis()
+        tapX = wx
+        tapY = wy
+        tapAt = System.currentTimeMillis()
         postInvalidateOnAnimation()
 
-        // Tippen beendet den Schwenkmodus — Kamera folgt wieder.
+        // A tap ends pan mode – the camera follows again.
         camera.recenter()
         listener?.onPanModeChanged(false)
 
         when (s) {
-            is Szene.Raum -> tapRaum(s.room, wx, wy)
-            is Szene.Karte -> tapKarte(s.map, wx, wy)
+            is Scene.RoomScene -> tapRoom(s.room, wx, wy)
+            is Scene.MapScene -> tapMap(s.map, wx, wy)
         }
     }
 
-    private fun tapRaum(r: Room, wx: Float, wy: Float) {
-        // Figuren zuerst (stehen „vor" gleichrangigen Requisiten). Bei mehreren
-        // Treffern gewinnt nicht das vorderste, sondern das dem Tipp-Punkt
-        // nächstgelegene — sonst schluckt eine vordere Requisite mit ihrer
-        // hohen Trefferbox Taps auf Dinge/Kacheln dahinter.
+    private fun tapRoom(r: Room, wx: Float, wy: Float) {
+        // Characters first (they stand "in front of" props of equal rank). With
+        // several hits, not the frontmost one wins but the one closest to the
+        // tap point – otherwise a front prop with its tall hit box
+        // swallows taps on things/tiles behind it.
         val npc = r.npcIds.mapNotNull { npcProvider(it) }
             .filter { hitsTile(it.tx, it.ty, wx, wy) }
             .minByOrNull { hitDistance(it.tx, it.ty, wx, wy) }
@@ -356,16 +356,16 @@ class IsoView @JvmOverloads constructor(
 
         val tile = IsoMath.pickTile(wx, wy, r.w, r.h) ?: return
         val door = r.doorAt(tile.first, tile.second)
-        walkTo(tile, if (door != null) Ziel.ZuDoor(door) else null)
+        walkTo(tile, if (door != null) Goal.ToDoor(door) else null)
     }
 
-    private fun tapKarte(map: OutdoorMap, wx: Float, wy: Float) {
-        // Schnappschüsse: Die Parzellen-Generierung mutiert die Karte auf dem
-        // IO-Thread — Listenkopien halten die Treffersuche stabil.
-        val parcelListe = map.parcels.values.toList()
-        val gebaeudeListe = map.buildings.values.toList()
+    private fun tapMap(map: OutdoorMap, wx: Float, wy: Float) {
+        // Snapshots: parcel generation mutates the map on the
+        // IO thread – list copies keep the hit search stable.
+        val parcelList = map.parcels.values.toList()
+        val buildingList = map.buildings.values.toList()
 
-        val npc = parcelListe.asSequence()
+        val npc = parcelList.asSequence()
             .flatMap { it.npcIds.asSequence() }.mapNotNull { npcProvider(it) }
             .filter { hitsTile(it.tx, it.ty, wx, wy) }
             .minByOrNull { hitDistance(it.tx, it.ty, wx, wy) }
@@ -374,7 +374,7 @@ class IsoView @JvmOverloads constructor(
             return
         }
 
-        val prop = parcelListe.asSequence().flatMap { it.props.asSequence() }
+        val prop = parcelList.asSequence().flatMap { it.props.asSequence() }
             .filter { hitsTile(it.tx, it.ty, wx, wy) }
             .minByOrNull { hitDistance(it.tx, it.ty, wx, wy) }
         if (prop != null) {
@@ -382,7 +382,7 @@ class IsoView @JvmOverloads constructor(
             return
         }
 
-        val building = gebaeudeListe.firstOrNull { hitsBuilding(it, wx, wy) }
+        val building = buildingList.firstOrNull { hitsBuilding(it, wx, wy) }
         if (building != null) {
             approachBuilding(building)
             return
@@ -390,7 +390,7 @@ class IsoView @JvmOverloads constructor(
 
         val tile = IsoMath.pickTileUnbounded(wx, wy)
         if (map.parcelForTile(tile.first, tile.second) == null) {
-            // Tap in den Nebel: zum nächsten Torrand laufen und Land aufdecken.
+            // Tap into the fog: walk to the nearest gate edge and uncover land.
             approachFog(map, tile)
             return
         }
@@ -399,10 +399,10 @@ class IsoView @JvmOverloads constructor(
             return
         }
         val frontier = map.frontierAt(tile.first, tile.second)
-        walkTo(tile, frontier?.let { Ziel.ZuNebel(it.first, it.second) })
+        walkTo(tile, frontier?.let { Goal.ToFog(it.first, it.second) })
     }
 
-    /** Trefferbox einer Entität auf Kachel (tx,ty) in Weltkoordinaten (inkl. Höhe). */
+    /** Hit box of an entity on tile (tx,ty) in world coordinates (incl. height). */
     private fun hitsTile(tx: Int, ty: Int, wx: Float, wy: Float, heightTiles: Float = HIT_HEIGHT): Boolean {
         val cx = IsoMath.tileCenterX(tx, ty)
         val cy = IsoMath.tileCenterY(tx, ty)
@@ -410,16 +410,16 @@ class IsoView @JvmOverloads constructor(
             wy >= cy - IsoMath.TILE_H * heightTiles && wy <= cy + IsoMath.TILE_H * 0.45f
     }
 
-    /** Abstand des Tipp-Punkts zur sichtbaren Sprite-Mitte einer Entität. */
+    /** Distance of the tap point to the visible sprite centre of an entity. */
     private fun hitDistance(tx: Int, ty: Int, wx: Float, wy: Float): Float {
         val cx = IsoMath.tileCenterX(tx, ty)
         val cy = IsoMath.tileCenterY(tx, ty) - IsoMath.TILE_H * 0.5f
         return hypot(wx - cx, wy - cy)
     }
 
-    /** Trefferbox eines Gebäudes: alle Grundriss-Kacheln, erhöht um den Körper. */
+    /** Hit box of a building: all footprint tiles, raised by the body. */
     private fun hitsBuilding(b: Building, wx: Float, wy: Float): Boolean {
-        val heightTiles = MapRenderer.gesamtHoehe(b.stil) / IsoMath.TILE_H + 0.5f
+        val heightTiles = MapRenderer.totalHeight(b.style) / IsoMath.TILE_H + 0.5f
         for (ty in b.ty until b.ty + b.h) {
             for (tx in b.tx until b.tx + b.w) {
                 if (hitsTile(tx, ty, wx, wy, heightTiles)) return true
@@ -428,25 +428,25 @@ class IsoView @JvmOverloads constructor(
         return false
     }
 
-    // ---- Laufziele -------------------------------------------------------------
+    // ---- Walk targets ----------------------------------------------------------
 
     private fun approachNpc(npc: Npc) {
         val b = pathBounds()
         val adj = Pathfinder.findPathAdjacent(b[0], b[1], b[2], b[3], ::walkableAt, playerTile(), npc.tx to npc.ty)
         if (adj == null) {
-            ziel = null
+            goal = null
             listener?.onBlockedTarget()
             return
         }
-        ziel = Ziel.ZuNpc(npc)
+        goal = Goal.ToNpc(npc)
         walkPath(adj, immediate = adj.isEmpty())
     }
 
     private fun approachProp(prop: Prop) {
         val b = pathBounds()
         if (!prop.blocksTile) {
-            // Begehbare Requisite (z. B. Teppich): direkt auf die Kachel laufen.
-            ziel = Ziel.ZuProp(prop)
+            // Walkable prop (e.g. a rug): walk directly onto the tile.
+            goal = Goal.ToProp(prop)
             walkPath(
                 Pathfinder.findPath(b[0], b[1], b[2], b[3], ::walkableAt, playerTile(), prop.tx to prop.ty),
                 immediate = playerTile() == prop.tx to prop.ty,
@@ -455,11 +455,11 @@ class IsoView @JvmOverloads constructor(
         }
         val adj = Pathfinder.findPathAdjacent(b[0], b[1], b[2], b[3], ::walkableAt, playerTile(), prop.tx to prop.ty)
         if (adj == null) {
-            ziel = null
+            goal = null
             listener?.onBlockedTarget()
             return
         }
-        ziel = Ziel.ZuProp(prop)
+        goal = Goal.ToProp(prop)
         walkPath(adj, immediate = adj.isEmpty())
     }
 
@@ -467,52 +467,52 @@ class IsoView @JvmOverloads constructor(
         val b = pathBounds()
         val doorTile = building.doorTile()
         if (playerTile() == doorTile) {
-            ziel = Ziel.ZuGebaeude(building)
+            goal = Goal.ToBuilding(building)
             arrive()
             return
         }
         val p = Pathfinder.findPath(b[0], b[1], b[2], b[3], ::walkableAt, playerTile(), doorTile)
         if (p.isEmpty()) {
-            ziel = null
+            goal = null
             listener?.onBlockedTarget()
             return
         }
-        ziel = Ziel.ZuGebaeude(building)
+        goal = Goal.ToBuilding(building)
         walkPath(p, immediate = false)
     }
 
-    /** Tap in den Nebel: zur nächstgelegenen Torkachel am fehlenden Raster laufen. */
+    /** Tap into the fog: walk to the nearest gate tile at the missing grid cell. */
     private fun approachFog(map: OutdoorMap, fogTile: Pair<Int, Int>) {
-        val gx = Math.floorDiv(fogTile.first, Limits.PARZELLE)
-        val gy = Math.floorDiv(fogTile.second, Limits.PARZELLE)
+        val gx = Math.floorDiv(fogTile.first, Limits.PARCEL)
+        val gy = Math.floorDiv(fogTile.second, Limits.PARCEL)
         if (map.parcelAt(gx, gy) != null) return
 
-        // Alle begehbaren Randkacheln existierender Nachbarn, die an (gx,gy) grenzen
+        // All walkable edge tiles of existing neighbours that border (gx,gy)
         val gates = mutableListOf<Pair<Int, Int>>()
         map.parcelAt(gx - 1, gy)?.let { p ->
-            val tx = p.originTx() + Limits.PARZELLE - 1
-            for (ly in 0 until Limits.PARZELLE) {
+            val tx = p.originTx() + Limits.PARCEL - 1
+            for (ly in 0 until Limits.PARCEL) {
                 val t = p.originTy() + ly
                 if (map.walkable(tx, t)) gates.add(tx to t)
             }
         }
         map.parcelAt(gx + 1, gy)?.let { p ->
             val tx = p.originTx()
-            for (ly in 0 until Limits.PARZELLE) {
+            for (ly in 0 until Limits.PARCEL) {
                 val t = p.originTy() + ly
                 if (map.walkable(tx, t)) gates.add(tx to t)
             }
         }
         map.parcelAt(gx, gy - 1)?.let { p ->
-            val ty = p.originTy() + Limits.PARZELLE - 1
-            for (lx in 0 until Limits.PARZELLE) {
+            val ty = p.originTy() + Limits.PARCEL - 1
+            for (lx in 0 until Limits.PARCEL) {
                 val t = p.originTx() + lx
                 if (map.walkable(t, ty)) gates.add(t to ty)
             }
         }
         map.parcelAt(gx, gy + 1)?.let { p ->
             val ty = p.originTy()
-            for (lx in 0 until Limits.PARZELLE) {
+            for (lx in 0 until Limits.PARCEL) {
                 val t = p.originTx() + lx
                 if (map.walkable(t, ty)) gates.add(t to ty)
             }
@@ -524,16 +524,16 @@ class IsoView @JvmOverloads constructor(
 
         val start = playerTile()
         if (start in gates) {
-            ziel = Ziel.ZuNebel(gx, gy)
+            goal = Goal.ToFog(gx, gy)
             arrive()
             return
         }
         val b = pathBounds()
-        val sortiert = gates.sortedBy { abs(it.first - fogTile.first) + abs(it.second - fogTile.second) }
-        for (gate in sortiert) {
+        val sorted = gates.sortedBy { abs(it.first - fogTile.first) + abs(it.second - fogTile.second) }
+        for (gate in sorted) {
             val p = Pathfinder.findPath(b[0], b[1], b[2], b[3], ::walkableAt, start, gate)
             if (p.isNotEmpty()) {
-                ziel = Ziel.ZuNebel(gx, gy)
+                goal = Goal.ToFog(gx, gy)
                 walkPath(p, immediate = false)
                 return
             }
@@ -541,29 +541,29 @@ class IsoView @JvmOverloads constructor(
         listener?.onBlockedTarget()
     }
 
-    private fun walkTo(tile: Pair<Int, Int>, zielAufKachel: Ziel?) {
-        ziel = zielAufKachel
+    private fun walkTo(tile: Pair<Int, Int>, goalOnTile: Goal?) {
+        goal = goalOnTile
         if (tile == playerTile()) {
-            if (ziel == null) listener?.onWalkOnly() else arrive()
+            if (goal == null) listener?.onWalkOnly() else arrive()
             return
         }
         val b = pathBounds()
         val p = Pathfinder.findPath(b[0], b[1], b[2], b[3], ::walkableAt, playerTile(), tile)
         if (p.isEmpty()) {
-            // Blockierte/unerreichbare Kachel: so nah wie möglich heranlaufen,
-            // statt sofort „Da kommst du nicht hin" zu melden.
-            ziel = null
+            // Blocked/unreachable tile: walk up as close as possible
+            // instead of reporting „Da kommst du nicht hin" right away.
+            goal = null
             val adj = Pathfinder.findPathAdjacent(b[0], b[1], b[2], b[3], ::walkableAt, playerTile(), tile)
             if (adj == null) {
                 listener?.onBlockedTarget()
                 return
             }
-            if (adj.isEmpty()) return // steht bereits direkt daneben
+            if (adj.isEmpty()) return // already standing right next to it
             walkPath(adj, immediate = false)
             return
         }
         walkPath(p, immediate = false)
-        if (zielAufKachel == null) listener?.onWalkOnly()
+        if (goalOnTile == null) listener?.onWalkOnly()
     }
 
     private fun walkPath(newPath: List<Pair<Int, Int>>, immediate: Boolean) {
@@ -573,7 +573,7 @@ class IsoView @JvmOverloads constructor(
             return
         }
         if (newPath.isEmpty()) {
-            ziel = null
+            goal = null
             listener?.onBlockedTarget()
             return
         }
@@ -583,131 +583,131 @@ class IsoView @JvmOverloads constructor(
     }
 
     private fun arrive() {
-        when (val z = ziel) {
-            is Ziel.ZuProp -> {
-                ziel = null
+        when (val z = goal) {
+            is Goal.ToProp -> {
+                goal = null
                 listener?.onPropReached(z.prop)
             }
-            is Ziel.ZuNpc -> {
-                ziel = null
+            is Goal.ToNpc -> {
+                goal = null
                 listener?.onNpcReached(z.npc)
             }
-            is Ziel.ZuDoor -> {
-                ziel = null
+            is Goal.ToDoor -> {
+                goal = null
                 listener?.onDoorReached(z.door)
             }
-            is Ziel.ZuGebaeude -> {
-                ziel = null
+            is Goal.ToBuilding -> {
+                goal = null
                 listener?.onBuildingReached(z.building)
             }
-            is Ziel.ZuNebel -> {
-                ziel = null
+            is Goal.ToFog -> {
+                goal = null
                 listener?.onFrontierReached(z.gx, z.gy)
             }
             null -> {}
         }
     }
 
-    // ---- Zeichnen ---------------------------------------------------------------
+    // ---- Drawing ----------------------------------------------------------------
 
     override fun onDraw(canvas: Canvas) {
-        val s = szene ?: return
+        val s = scene ?: return
         val now = System.currentTimeMillis()
         val timeMs = now - startTime
 
-        // Hintergrund im Bildschirmraum
+        // Background in screen space
         val pal = when (s) {
-            is Szene.Raum -> s.room.palette
-            is Szene.Karte -> s.map.parcelForTile(playerTile().first, playerTile().second)?.palette
+            is Scene.RoomScene -> s.room.palette
+            is Scene.MapScene -> s.map.parcelForTile(playerTile().first, playerTile().second)?.palette
                 ?: Palette.MOOS
         }
-        // Draußen verliert sich der Nebel in dunstiger Ferne statt im Schwarzen.
-        val dunst = if (s is Szene.Karte) 0.42f else 0f
+        // Outdoors the fog fades into a hazy distance instead of into black.
+        val haze = if (s is Scene.MapScene) 0.42f else 0f
         PaintKit.verticalGradient(
             canvas, 0f, 0f, width.toFloat(), height.toFloat(),
-            PaintKit.mix(pal.bgTop, 0xFF7C78A4.toInt(), dunst), PaintKit.mix(pal.bgBottom, 0xFF56527C.toInt(), dunst),
+            PaintKit.mix(pal.bgTop, 0xFF7C78A4.toInt(), haze), PaintKit.mix(pal.bgBottom, 0xFF56527C.toInt(), haze),
         )
 
-        // Bewegung fortschreiben
+        // Advance movement
         val dt = if (lastFrame == 0L) 0f else (now - lastFrame).coerceAtMost(64L) / 1000f
         lastFrame = now
         stepMovement(dt)
 
-        // Kamera folgt dem Spieler; merken, ob sie sich diesen Frame bewegt hat.
-        val camXVorher = camera.x
-        val camYVorher = camera.y
+        // The camera follows the player; remember whether it moved this frame.
+        val camXBefore = camera.x
+        val camYBefore = camera.y
         camera.follow(IsoMath.worldX(px, py), IsoMath.worldY(px, py), dt)
         clampCamera()
-        val kameraRuht = abs(camera.x - camXVorher) < 0.05f && abs(camera.y - camYVorher) < 0.05f
+        val cameraIdle = abs(camera.x - camXBefore) < 0.05f && abs(camera.y - camYBefore) < 0.05f
 
-        if (path.isNotEmpty()) letzteBewegung = now
-        // Wer stehen bleibt, dreht sich nach einer Weile wieder zum Betrachter.
-        if (vonHinten && now - letzteBewegung > UMDREHEN_MS) vonHinten = false
+        if (path.isNotEmpty()) lastMotion = now
+        // Whoever stops turns back towards the viewer after a while.
+        if (fromBehind && now - lastMotion > TURN_MS) fromBehind = false
 
         val labelScale = if (camera.zoom > 0f && camera.baseZoom > 0f) {
             (camera.baseZoom / camera.zoom).coerceAtLeast(1f)
         } else 1f
 
-        val ambientSichtbar = when (s) {
-            is Szene.Raum -> drawRaum(canvas, s.room, timeMs, labelScale)
-            is Szene.Karte -> drawKarte(canvas, s.map, pal, timeMs, labelScale)
+        val ambientVisible = when (s) {
+            is Scene.RoomScene -> drawRoom(canvas, s.room, timeMs, labelScale)
+            is Scene.MapScene -> drawMap(canvas, s.map, pal, timeMs, labelScale)
         }
 
-        var uebergang = drawTipp(canvas, now)
-        if (now - aufgeblendetAb < AUFBLENDEN_MS) {
-            uebergang = true
-            val t = (now - aufgeblendetAb) / AUFBLENDEN_MS.toFloat()
+        var transition = drawTap(canvas, now)
+        if (now - fadedInAt < FADE_IN_MS) {
+            transition = true
+            val t = (now - fadedInAt) / FADE_IN_MS.toFloat()
             canvas.drawColor(PaintKit.withAlpha(0xFF080514.toInt(), ((1f - t) * (1f - t) * 255f).toInt().coerceIn(0, 255)))
         }
 
-        scheduleNext(kameraRuht && !uebergang, ambientSichtbar || !einfach)
+        scheduleNext(cameraIdle && !transition, ambientVisible || !simple)
     }
 
-    /** Führt [malen] in Weltkoordinaten aus. */
-    private inline fun inDerWelt(canvas: Canvas, malen: () -> Unit) {
+    /** Runs [block] in world coordinates. */
+    private inline fun inWorld(canvas: Canvas, block: () -> Unit) {
         canvas.save()
         canvas.translate(camera.viewW / 2f, camera.viewH / 2f)
         canvas.scale(camera.zoom, camera.zoom)
         canvas.translate(-camera.x, -camera.y)
-        malen()
+        block()
         canvas.restore()
     }
 
-    /** Ein Ring läuft vom Tipp-Punkt weg — die Rückmeldung, dass der Tipp ankam. */
-    private fun drawTipp(canvas: Canvas, now: Long): Boolean {
-        val t = (now - tippAb) / TIPP_MS.toFloat()
+    /** A ring spreads out from the tap point – the feedback that the tap arrived. */
+    private fun drawTap(canvas: Canvas, now: Long): Boolean {
+        val t = (now - tapAt) / TAP_MS.toFloat()
         if (t !in 0f..1f) return false
-        inDerWelt(canvas) {
+        inWorld(canvas) {
             val r = IsoMath.TILE_W * (0.10f + 0.26f * t)
             canvas.drawOval(
-                tippX - r, tippY - r / 2f, tippX + r, tippY + r / 2f,
-                PaintKit.line(PaintKit.withAlpha(0xFFFFE9AE.toInt(), Teilchen.stufe(((1f - t) * 220f).toInt())), 2.6f),
+                tapX - r, tapY - r / 2f, tapX + r, tapY + r / 2f,
+                PaintKit.line(PaintKit.withAlpha(0xFFFFE9AE.toInt(), Particles.level(((1f - t) * 220f).toInt())), 2.6f),
             )
         }
         return true
     }
 
-    /** Gestufte Animationsschleife: vsync → Ambient-Takt → Stillstand. */
-    private fun scheduleNext(kameraRuht: Boolean, ambientSichtbar: Boolean) {
+    /** Staged animation loop: vsync → ambient pace → standstill. */
+    private fun scheduleNext(cameraIdle: Boolean, ambientVisible: Boolean) {
         removeCallbacks(ambientTick)
         if (!animate) return
-        val bewegung = path.isNotEmpty() || panning || multiTouch
-        when (FrameGate.modus(bewegung, kameraRuht, ambientSichtbar)) {
-            FrameGate.Modus.VSYNC -> postInvalidateOnAnimation()
-            FrameGate.Modus.AMBIENT -> postDelayed(ambientTick, AMBIENT_MS)
-            FrameGate.Modus.IDLE -> {}
+        val motion = path.isNotEmpty() || panning || multiTouch
+        when (FrameGate.mode(motion, cameraIdle, ambientVisible)) {
+            FrameGate.Mode.VSYNC -> postInvalidateOnAnimation()
+            FrameGate.Mode.AMBIENT -> postDelayed(ambientTick, AMBIENT_MS)
+            FrameGate.Mode.IDLE -> {}
         }
     }
 
-    private fun spielerHaltung(timeMs: Long) = Haltung(
-        rechts = facingRight, vonHinten = vonHinten, geht = path.isNotEmpty(), phase = walkPhase,
-        zeitMs = if (einfach) 0L else timeMs,
+    private fun playerPose(timeMs: Long) = Pose(
+        right = facingRight, fromBehind = fromBehind, walking = path.isNotEmpty(), phase = walkPhase,
+        timeMs = if (simple) 0L else timeMs,
     )
 
-    /** Figuren wenden sich der Spielfigur zu. */
-    private fun npcHaltung(npc: Npc, timeMs: Long) = Haltung(
-        rechts = IsoMath.worldX(px, py) > IsoMath.tileCenterX(npc.tx, npc.ty),
-        zeitMs = if (einfach) 0L else timeMs, eigenart = npc.id.hashCode() and 15,
+    /** Characters turn towards the player character. */
+    private fun npcPose(npc: Npc, timeMs: Long) = Pose(
+        right = IsoMath.worldX(px, py) > IsoMath.tileCenterX(npc.tx, npc.ty),
+        timeMs = if (simple) 0L else timeMs, quirk = npc.id.hashCode() and 15,
     )
 
     private fun drawPicture(canvas: Canvas, cached: CachedPicture) {
@@ -717,199 +717,199 @@ class IsoView @JvmOverloads constructor(
         canvas.restore()
     }
 
-    /** true, wenn Animiertes sichtbar ist (hält den Ambient-Takt wach). */
-    private fun drawRaum(canvas: Canvas, r: Room, timeMs: Long, labelScale: Float): Boolean {
-        // Türen und Lampen können sich im Spiel ändern — dann Boden, Wände und Licht neu aufnehmen.
-        val stand = Lichtquellen.stand(r)
-        if (stand != roomStand) {
-            roomStand = stand
+    /** true if something animated is visible (keeps the ambient pace awake). */
+    private fun drawRoom(canvas: Canvas, r: Room, timeMs: Long, labelScale: Float): Boolean {
+        // Doors and lamps can change during play – then re-record floor, walls and light.
+        val state = LightSources.state(r)
+        if (state != roomState) {
+            roomState = state
             roomPicture = null
-            raumlicht = null
+            roomLight = null
         }
         val cached = roomPicture ?: recordRoom(r).also { roomPicture = it }
-        val licht = raumlicht ?: Raumlicht(r).also { raumlicht = it }
-        var animiert = false
+        val light = roomLight ?: RoomLight(r).also { roomLight = it }
+        var animated = false
 
-        inDerWelt(canvas) {
+        inWorld(canvas) {
             drawPicture(canvas, cached)
 
-            // Entities in Painter-Reihenfolge (Requisiten + Figuren + Spieler)
+            // Entities in painter order (props + characters + player)
             val entities = ArrayList<Pair<Float, () -> Unit>>(r.props.size + r.npcIds.size + 1)
             r.props.forEach { p ->
-                if (FrameGate.propAnimiert(p)) animiert = true
-                // Flaches zuerst: Auf einem Teppich steht man, man steckt nicht dahinter.
-                val tiefe = if (p.type == PropType.TEPPICH) -1f else p.tx + p.ty + 0.9f
-                entities.add(tiefe to {
-                    licht.richten(IsoMath.tileCenterX(p.tx, p.ty), IsoMath.tileCenterY(p.tx, p.ty))
-                    PropPainter.draw(canvas, p, r.palette, timeMs, licht.schattenX, licht.schattenY)
+                if (FrameGate.propAnimated(p)) animated = true
+                // Flat things first: one stands on a rug, one is not hidden behind it.
+                val depth = if (p.type == PropType.TEPPICH) -1f else p.tx + p.ty + 0.9f
+                entities.add(depth to {
+                    light.aim(IsoMath.tileCenterX(p.tx, p.ty), IsoMath.tileCenterY(p.tx, p.ty))
+                    PropPainter.draw(canvas, p, r.palette, timeMs, light.shadowX, light.shadowY)
                 })
             }
             r.npcIds.mapNotNull { npcProvider(it) }.forEach { npc ->
                 entities.add((npc.tx + npc.ty + 1f) to {
                     val x = IsoMath.tileCenterX(npc.tx, npc.ty)
                     val y = IsoMath.tileCenterY(npc.tx, npc.ty)
-                    licht.richten(x, y)
-                    CharacterPainter.draw(canvas, npc.look, x, y, npcHaltung(npc, timeMs), licht.schattenX, licht.schattenY)
+                    light.aim(x, y)
+                    CharacterPainter.draw(canvas, npc.look, x, y, npcPose(npc, timeMs), light.shadowX, light.shadowY)
                 })
             }
             entities.add((px + py) to {
                 val x = IsoMath.worldX(px, py)
                 val y = IsoMath.worldY(px, py)
-                licht.richten(x, y)
-                CharacterPainter.draw(canvas, playerLook, x, y, spielerHaltung(timeMs), licht.schattenX, licht.schattenY)
+                light.aim(x, y)
+                CharacterPainter.draw(canvas, playerLook, x, y, playerPose(timeMs), light.shadowX, light.shadowY)
             })
             entities.sortBy { it.first }
             entities.forEach { it.second() }
 
-            if (!einfach) {
-                licht.zeichnen(canvas, timeMs)
-                // Ein Hauch Licht um die Spielfigur: In dunklen Ecken geht sie nicht verloren.
-                PaintKit.schein(canvas, IsoMath.worldX(px, py), IsoMath.worldY(px, py) - IsoMath.TILE_H * 0.5f, IsoMath.TILE_W * 1.1f, IsoMath.TILE_H * 1.5f, 0x24FFE2B4)
-                licht.quellen.forEach { q ->
-                    if (q.flackern >= 0.5f) Teilchen.funken(canvas, q.bodenX, q.bodenY - q.hoehe, IsoMath.TILE_W * 0.16f, IsoMath.TILE_H * 1.5f, 6, timeMs, q.farbe, 3200f)
+            if (!simple) {
+                light.draw(canvas, timeMs)
+                // A touch of light around the player character: it does not get lost in dark corners.
+                PaintKit.glow(canvas, IsoMath.worldX(px, py), IsoMath.worldY(px, py) - IsoMath.TILE_H * 0.5f, IsoMath.TILE_W * 1.1f, IsoMath.TILE_H * 1.5f, 0x24FFE2B4)
+                light.sources.forEach { q ->
+                    if (q.flicker >= 0.5f) Particles.sparks(canvas, q.floorX, q.floorY - q.height, IsoMath.TILE_W * 0.16f, IsoMath.TILE_H * 1.5f, 6, timeMs, q.color, 3200f)
                 }
-                Teilchen.schweben(
+                Particles.hover(
                     canvas, IsoMath.roomMinX(r.h) * 0.8f, 0f, IsoMath.roomMaxX(r.w) * 0.8f, IsoMath.roomMaxY(r.w, r.h) * 0.8f,
-                    14, timeMs, 0xFFFFF0D0.toInt(), 1.1f, blinken = false,
+                    14, timeMs, 0xFFFFF0D0.toInt(), 1.1f, blink = false,
                 )
             }
         }
-        if (!einfach) stimmung.rand(canvas, width.toFloat(), height.toFloat(), r.palette)
-        // Türnamen zuletzt: nichts darf sie verdecken. Beim Ranzoomen wachsen
-        // sie mit der Welt mit (scale=1); nur beim Rauszoomen wird kompensiert,
-        // damit sie am Bildschirm nie unter die lesbare Größe schrumpfen.
-        inDerWelt(canvas) { RoomRenderer.drawDoorLabels(canvas, r, timeMs, labelScale, bewegt = !einfach) }
-        return animiert
+        if (!simple) mood.border(canvas, width.toFloat(), height.toFloat(), r.palette)
+        // Door names last: nothing may cover them. When zooming in they grow
+        // with the world (scale=1); only when zooming out is it compensated,
+        // so that on screen they never shrink below a readable size.
+        inWorld(canvas) { RoomRenderer.drawDoorLabels(canvas, r, timeMs, labelScale, moving = !simple) }
+        return animated
     }
 
-    /** true, wenn Animiertes sichtbar ist (hält den Ambient-Takt wach). */
-    private fun drawKarte(canvas: Canvas, map: OutdoorMap, pal: Palette, timeMs: Long, labelScale: Float): Boolean {
-        // Sichtbarer Kachelbereich aus dem Kamera-Ausschnitt (Frustum-Culling)
+    /** true if something animated is visible (keeps the ambient pace awake). */
+    private fun drawMap(canvas: Canvas, map: OutdoorMap, pal: Palette, timeMs: Long, labelScale: Float): Boolean {
+        // Visible tile range from the camera viewport (frustum culling)
         val halfW = camera.viewW / (2f * camera.zoom)
         val halfH = camera.viewH / (2f * camera.zoom)
-        sicht[0] = camera.x - halfW
-        sicht[1] = camera.y - halfH
-        sicht[2] = camera.x + halfW
-        sicht[3] = camera.y + halfH
-        val range = IsoMath.visibleTileRange(sicht[0], sicht[1], sicht[2], sicht[3])
+        view[0] = camera.x - halfW
+        view[1] = camera.y - halfH
+        view[2] = camera.x + halfW
+        view[3] = camera.y + halfH
+        val range = IsoMath.visibleTileRange(view[0], view[1], view[2], view[3])
 
-        // Schnappschüsse: Die Parzellen-Generierung mutiert die Karte auf dem
-        // IO-Thread. Neue Parzellen invalidieren zudem die Nachbar-Pictures
-        // (Ufer und Wegränder an der Naht ändern sich mit dem neuen Nachbarn).
-        val parcelListe = map.parcels.values.toList()
-        if (parcelListe.size != parcelCacheStand) {
+        // Snapshots: parcel generation mutates the map on the
+        // IO thread. New parcels also invalidate the neighbour pictures
+        // (shores and path edges at the seam change with the new neighbour).
+        val parcelList = map.parcels.values.toList()
+        if (parcelList.size != parcelCacheState) {
             parcelPictures.clear()
-            schmuck = null
-            parcelCacheStand = parcelListe.size
+            mapDecor = null
+            parcelCacheState = parcelList.size
         }
-        val deko = schmuck ?: Kartenschmuck(map).also { schmuck = it }
+        val decor = mapDecor ?: MapDecor(map).also { mapDecor = it }
 
-        val sichtbareParzellen = parcelListe.filter { parcel ->
+        val visibleParcels = parcelList.filter { parcel ->
             val ox = parcel.originTx()
             val oy = parcel.originTy()
-            ox + Limits.PARZELLE >= range[0] && ox <= range[2] &&
-                oy + Limits.PARZELLE >= range[1] && oy <= range[3]
+            ox + Limits.PARCEL >= range[0] && ox <= range[2] &&
+                oy + Limits.PARCEL >= range[1] && oy <= range[3]
         }
-        val gebaeude = map.buildings.values.toList().filter { b ->
+        val buildings = map.buildings.values.toList().filter { b ->
             b.tx + b.w >= range[0] && b.tx <= range[2] && b.ty + b.h >= range[1] && b.ty <= range[3]
         }
 
-        var animiert = false
-        inDerWelt(canvas) {
-            sichtbareParzellen.forEach { parcel -> drawPicture(canvas, parcelPictures.getOrPut(parcel.id) { recordParcel(map, parcel) }) }
-            animiert = MapRenderer.drawWasserGlanz(canvas, deko, range, timeMs)
-            animiert = MapRenderer.drawGrenze(canvas, deko, sicht, timeMs, bewegt = !einfach) || animiert
+        var animated = false
+        inWorld(canvas) {
+            visibleParcels.forEach { parcel -> drawPicture(canvas, parcelPictures.getOrPut(parcel.id) { recordParcel(map, parcel) }) }
+            animated = MapRenderer.drawWaterGlint(canvas, decor, range, timeMs)
+            animated = MapRenderer.drawBorder(canvas, decor, view, timeMs, moving = !simple) || animated
 
             val entities = ArrayList<Pair<Float, () -> Unit>>()
-            sichtbareParzellen.forEach { parcel ->
+            visibleParcels.forEach { parcel ->
                 parcel.props.forEach { p ->
-                    if (FrameGate.propAnimiert(p)) animiert = true
-                    val tiefe = if (p.type == PropType.TEPPICH) Float.NEGATIVE_INFINITY else p.tx + p.ty + 0.9f
-                    entities.add(tiefe to { PropPainter.draw(canvas, p, parcel.palette, timeMs) })
+                    if (FrameGate.propAnimated(p)) animated = true
+                    val depth = if (p.type == PropType.TEPPICH) Float.NEGATIVE_INFINITY else p.tx + p.ty + 0.9f
+                    entities.add(depth to { PropPainter.draw(canvas, p, parcel.palette, timeMs) })
                 }
                 parcel.npcIds.mapNotNull { npcProvider(it) }.forEach { npc ->
                     entities.add((npc.tx + npc.ty + 1f) to {
-                        CharacterPainter.draw(canvas, npc.look, IsoMath.tileCenterX(npc.tx, npc.ty), IsoMath.tileCenterY(npc.tx, npc.ty), npcHaltung(npc, timeMs))
+                        CharacterPainter.draw(canvas, npc.look, IsoMath.tileCenterX(npc.tx, npc.ty), IsoMath.tileCenterY(npc.tx, npc.ty), npcPose(npc, timeMs))
                     })
                 }
             }
-            gebaeude.forEach { b ->
-                // Tiefe der vorderen Ecke, damit Figuren vor der Fassade sichtbar bleiben
+            buildings.forEach { b ->
+                // Depth of the front corner, so that characters in front of the facade stay visible
                 entities.add((b.tx + b.w - 1 + b.ty + b.h - 1 + 0.95f) to { MapRenderer.drawBuilding(canvas, b) })
             }
             entities.add((px + py) to {
-                CharacterPainter.draw(canvas, playerLook, IsoMath.worldX(px, py), IsoMath.worldY(px, py), spielerHaltung(timeMs))
+                CharacterPainter.draw(canvas, playerLook, IsoMath.worldX(px, py), IsoMath.worldY(px, py), playerPose(timeMs))
             })
             entities.sortBy { it.first }
             entities.forEach { it.second() }
 
-            if (!einfach) wolkenschatten(canvas, timeMs)
+            if (!simple) cloudShadow(canvas, timeMs)
         }
 
-        if (!einfach) stimmung.draussen(canvas, width.toFloat(), height.toFloat(), pal)
-        // Der Nebel leuchtet selbst — er liegt über dem Tageslicht, nicht darunter.
-        inDerWelt(canvas) {
-            animiert = MapRenderer.drawFog(canvas, deko, sicht, if (einfach) 0L else timeMs) || animiert
-            drawLichtung(canvas)
+        if (!simple) mood.outdoors(canvas, width.toFloat(), height.toFloat(), pal)
+        // The fog glows by itself – it lies above the daylight, not below it.
+        inWorld(canvas) {
+            animated = MapRenderer.drawFog(canvas, decor, view, if (simple) 0L else timeMs) || animated
+            drawClearing(canvas)
         }
-        if (!einfach) {
-            inDerWelt(canvas) {
-                gebaeude.forEach { MapRenderer.drawHausLicht(canvas, it, timeMs) }
-                sichtbareParzellen.forEach { parcel ->
-                    parcel.props.forEach { p -> Lichtquellen.von(p)?.let { Raumlicht.schein(canvas, it, timeMs, 0.8f) } }
+        if (!simple) {
+            inWorld(canvas) {
+                buildings.forEach { MapRenderer.drawHouseLight(canvas, it, timeMs) }
+                visibleParcels.forEach { parcel ->
+                    parcel.props.forEach { p -> LightSources.from(p)?.let { RoomLight.glow(canvas, it, timeMs, 0.8f) } }
                 }
-                val nacht = pal == Palette.NACHT || pal == Palette.PURPUR
-                Teilchen.schweben(
-                    canvas, sicht[0], sicht[1], sicht[2], sicht[3], if (nacht) 22 else 12, timeMs,
-                    if (nacht) 0xFFE6FF8A.toInt() else 0xFFFFFAE0.toInt(), if (nacht) 1.9f else 1.3f, blinken = nacht,
+                val night = pal == Palette.NACHT || pal == Palette.PURPUR
+                Particles.hover(
+                    canvas, view[0], view[1], view[2], view[3], if (night) 22 else 12, timeMs,
+                    if (night) 0xFFE6FF8A.toInt() else 0xFFFFFAE0.toInt(), if (night) 1.9f else 1.3f, blink = night,
                 )
             }
-            stimmung.rand(canvas, width.toFloat(), height.toFloat(), pal)
+            mood.border(canvas, width.toFloat(), height.toFloat(), pal)
         }
-        inDerWelt(canvas) {
-            animiert = MapRenderer.drawBuildingLabels(canvas, map, range, timeMs, labelScale, bewegt = !einfach) || animiert
+        inWorld(canvas) {
+            animated = MapRenderer.drawBuildingLabels(canvas, map, range, timeMs, labelScale, moving = !simple) || animated
         }
-        return animiert && !einfach
+        return animated && !simple
     }
 
-    /** Träge Wolkenschatten ziehen übers Land. */
-    private fun wolkenschatten(canvas: Canvas, timeMs: Long) {
+    /** Sluggish cloud shadows drift across the land. */
+    private fun cloudShadow(canvas: Canvas, timeMs: Long) {
         val drift = timeMs * 0.011f
-        val i0 = floor((sicht[0] - drift) / WOLKEN_ABSTAND).toInt() - 1
-        val i1 = floor((sicht[2] - drift) / WOLKEN_ABSTAND).toInt() + 1
-        val j0 = floor(sicht[1] / (WOLKEN_ABSTAND * 0.6f)).toInt() - 1
-        val j1 = floor(sicht[3] / (WOLKEN_ABSTAND * 0.6f)).toInt() + 1
+        val i0 = floor((view[0] - drift) / CLOUD_SPACING).toInt() - 1
+        val i1 = floor((view[2] - drift) / CLOUD_SPACING).toInt() + 1
+        val j0 = floor(view[1] / (CLOUD_SPACING * 0.6f)).toInt() - 1
+        val j1 = floor(view[3] / (CLOUD_SPACING * 0.6f)).toInt() + 1
         for (j in j0..j1) for (i in i0..i1) {
             val h = TerrainPainter.hash(i, j)
             if (h % 3 == 0) continue
-            val x = (i + (h % 97) / 97f) * WOLKEN_ABSTAND + drift
-            val y = (j + (h / 97 % 89) / 89f) * WOLKEN_ABSTAND * 0.6f
-            PaintKit.fleck(canvas, x, y, 330f, 130f, 0x2A101C30)
-            PaintKit.fleck(canvas, x + 170f, y + 36f, 240f, 100f, 0x26101C30)
+            val x = (i + (h % 97) / 97f) * CLOUD_SPACING + drift
+            val y = (j + (h / 97 % 89) / 89f) * CLOUD_SPACING * 0.6f
+            PaintKit.blot(canvas, x, y, 330f, 130f, 0x2A101C30)
+            PaintKit.blot(canvas, x + 170f, y + 36f, 240f, 100f, 0x26101C30)
         }
     }
 
-    /** Frisch entdecktes Land: Der Nebel darüber weicht nach außen und löst sich auf. */
-    private fun drawLichtung(canvas: Canvas) {
-        val parcel = gelichtet ?: return
-        val t = (System.currentTimeMillis() - gelichtetAb) / LICHTEN_MS.toFloat()
+    /** Freshly discovered land: the fog above it retreats outwards and dissolves. */
+    private fun drawClearing(canvas: Canvas) {
+        val parcel = cleared ?: return
+        val t = (System.currentTimeMillis() - clearedAt) / CLEAR_MS.toFloat()
         if (t >= 1f) {
-            gelichtet = null
+            cleared = null
             return
         }
-        val m = Limits.PARZELLE / 2f
+        val m = Limits.PARCEL / 2f
         val alpha = ((1f - t) * (1f - t) * 215f).toInt()
-        for (i in 0 until Limits.PARZELLE step 2) for (k in 0 until Limits.PARZELLE step 2) {
+        for (i in 0 until Limits.PARCEL step 2) for (k in 0 until Limits.PARCEL step 2) {
             val u = parcel.originTx() + m + (i + 1 - m) * (1f + 0.5f * t)
             val v = parcel.originTy() + m + (k + 1 - m) * (1f + 0.5f * t)
-            PaintKit.fleck(canvas, IsoMath.worldX(u, v), IsoMath.worldY(u, v) - t * 30f, IsoMath.TILE_W * (1.35f + t), IsoMath.TILE_H * (1.5f + t), PaintKit.withAlpha(0xFFBCB8DE.toInt(), alpha))
+            PaintKit.blot(canvas, IsoMath.worldX(u, v), IsoMath.worldY(u, v) - t * 30f, IsoMath.TILE_W * (1.35f + t), IsoMath.TILE_H * (1.5f + t), PaintKit.withAlpha(0xFFBCB8DE.toInt(), alpha))
         }
         postInvalidateOnAnimation()
     }
 
-    /** Nimmt das statische Terrain einer Parzelle in ein Picture auf. */
+    /** Records the static terrain of a parcel into a Picture. */
     private fun recordParcel(map: OutdoorMap, parcel: Parcel): CachedPicture {
-        val g = Limits.PARZELLE
+        val g = Limits.PARCEL
         val minWx = IsoMath.boundsMinX(parcel.originTx(), parcel.originTy() + g)
         val maxWx = IsoMath.boundsMaxX(parcel.originTx() + g, parcel.originTy())
         val minWy = IsoMath.boundsMinY(parcel.originTx(), parcel.originTy())
@@ -926,7 +926,7 @@ class IsoView @JvmOverloads constructor(
         return CachedPicture(picture, minWx - pad, minWy - pad)
     }
 
-    /** Nimmt Boden, Türmatten und Wände eines Raums in ein Picture auf. */
+    /** Records floor, door mats and walls of a room into a Picture. */
     private fun recordRoom(r: Room): CachedPicture {
         val minWx = IsoMath.roomMinX(r.h)
         val maxWx = IsoMath.roomMaxX(r.w)
@@ -947,17 +947,17 @@ class IsoView @JvmOverloads constructor(
     }
 
     private companion object {
-        /** Vertikale Ausdehnung der Trefferbox in Kachelhöhen (Sprites sind hoch). */
+        /** Vertical extent of the hit box in tile heights (sprites are tall). */
         const val HIT_HEIGHT = 1.15f
 
-        /** Takt des Ambient-Modus (Schimmern/Wasser) in Millisekunden. */
+        /** Pace of the ambient mode (shimmer/water) in milliseconds. */
         const val AMBIENT_MS = 100L
 
-        const val AUFBLENDEN_MS = 420L
-        const val TIPP_MS = 420L
-        const val LICHTEN_MS = 1800L
-        const val UMDREHEN_MS = 2600L
-        const val WOLKEN_ABSTAND = 1150f
+        const val FADE_IN_MS = 420L
+        const val TAP_MS = 420L
+        const val CLEAR_MS = 1800L
+        const val TURN_MS = 2600L
+        const val CLOUD_SPACING = 1150f
     }
 
     private fun stepMovement(dt: Float) {
@@ -968,18 +968,18 @@ class IsoView @JvmOverloads constructor(
         val dy = tcy - py
         val dist = hypot(dx, dy)
         val step = walkSpeed * dt
-        val schritteVorher = (walkPhase / PI).toInt()
+        val stepsBefore = (walkPhase / PI).toInt()
         walkPhase += dt * 10f
-        if ((walkPhase / PI).toInt() != schritteVorher) {
+        if ((walkPhase / PI).toInt() != stepsBefore) {
             val (tx, ty) = playerTile()
-            listener?.onSchritt(tx, ty)
+            listener?.onFootstep(tx, ty)
         }
 
-        // Blickrichtung aus der Bewegungsrichtung in Welt-x ableiten
+        // Derive the facing direction from the direction of movement in world x
         val worldDx = IsoMath.worldX(tcx, tcy) - IsoMath.worldX(px, py)
         if (abs(worldDx) > 0.01f) facingRight = worldDx >= 0f
         val worldDy = IsoMath.worldY(tcx, tcy) - IsoMath.worldY(px, py)
-        if (abs(worldDy) > 0.01f) vonHinten = worldDy < 0f
+        if (abs(worldDy) > 0.01f) fromBehind = worldDy < 0f
 
         if (dist <= step || dist < 0.001f) {
             px = tcx

@@ -26,72 +26,72 @@ class WhitelistCatalogTest {
     }
 
     @Test
-    fun `nicht gewhitelistete Effekte werden verworfen`() {
+    fun `non-whitelisted effects are discarded`() {
         val save = save()
         val prop = save.world.room("r1")!!.props.first()
-        val erlaubt = WhitelistCatalog.forMutation(save, "r1", prop, null).toSet()
+        val allowed = WhitelistCatalog.forMutation(save, "r1", prop, null).toSet()
 
-        val gemeldet = listOf(
-            "zustand:p1.an=an",       // erlaubt
-            "zustand:p99.an=an",      // Requisite existiert hier nicht → nicht gewhitelistet
-            "ende",                    // nicht gewhitelistet
-            "loesche_alles",           // Unsinn
+        val reported = listOf(
+            "zustand:p1.an=an",       // allowed
+            "zustand:p99.an=an",      // prop does not exist here → not whitelisted
+            "ende",                    // not whitelisted
+            "loesche_alles",           // nonsense
         )
-        val effekte = WhitelistCatalog.resolve(save, gemeldet, erlaubt)
+        val effects = WhitelistCatalog.resolve(save, reported, allowed)
 
-        assertEquals(1, effekte.size)
-        assertTrue(effekte.first() is Effect.SetPropState)
+        assertEquals(1, effects.size)
+        assertTrue(effects.first() is Effect.SetPropState)
     }
 
     @Test
-    fun `fakt ist immer erlaubt auch ohne Whitelist-Eintrag`() {
+    fun `fakt is always allowed, even without a whitelist entry`() {
         val save = save()
-        val effekte = WhitelistCatalog.resolve(save, listOf("fakt:Der Boden knarrt"), emptySet())
-        assertEquals(1, effekte.size)
-        assertTrue(effekte.first() is Effect.AddFact)
+        val effects = WhitelistCatalog.resolve(save, listOf("fakt:Der Boden knarrt"), emptySet())
+        assertEquals(1, effects.size)
+        assertTrue(effects.first() is Effect.AddFact)
     }
 
     @Test
-    fun `oeffne loest die passende verschlossene Tuer`() {
+    fun `oeffne resolves to the matching locked door`() {
         val save = save()
         val room = save.world.room("r1")!!
-        val erlaubt = WhitelistCatalog.forMutation(save, room.id, room.props.first(), null).toSet()
-        val effekte = WhitelistCatalog.resolve(save, listOf("oeffne:r1.O.3"), erlaubt)
-        assertEquals(1, effekte.size)
-        assertTrue(effekte.first() is Effect.UnlockDoor)
+        val allowed = WhitelistCatalog.forMutation(save, room.id, room.props.first(), null).toSet()
+        val effects = WhitelistCatalog.resolve(save, listOf("oeffne:r1.O.3"), allowed)
+        assertEquals(1, effects.size)
+        assertTrue(effects.first() is Effect.UnlockDoor)
     }
 
     @Test
-    fun `Dialog-Whitelist erlaubt Uebergabe der von der Figur gehaltenen Items`() {
+    fun `dialog whitelist allows handing over the items the character holds`() {
         val save = save()
-        val npc = Npc("n1", "Jorin", "r1", 4, 3, rolle = "Mechaniker")
+        val npc = Npc("n1", "Jorin", "r1", 4, 3, role = "Mechaniker")
         save.world.addNpc(npc)
         save.world.room("r1")!!.npcIds.add("n1")
         val item = Item("i1", "Ring", holder = Item.holderNpc("n1"))
         save.world.addItem(item)
 
-        val erlaubt = WhitelistCatalog.forDialog(save, npc)
-        assertTrue(erlaubt.contains("gib:i1"))
+        val allowed = WhitelistCatalog.forDialog(save, npc)
+        assertTrue(allowed.contains("gib:i1"))
 
-        val effekte = WhitelistCatalog.resolve(save, listOf("gib:i1"), erlaubt.toSet())
-        assertEquals(1, effekte.size)
-        assertTrue(effekte.first() is Effect.GiveItemToPlayer)
+        val effects = WhitelistCatalog.resolve(save, listOf("gib:i1"), allowed.toSet())
+        assertEquals(1, effects.size)
+        assertTrue(effects.first() is Effect.GiveItemToPlayer)
     }
 
     @Test
-    fun `erhalte akzeptiert nur den separat validierten neuen Gegenstand`() {
+    fun `erhalte accepts only the separately validated new item`() {
         val save = save()
-        val npc = Npc("n1", "Krämer", "r1", 4, 3, rolle = "Händler")
+        val npc = Npc("n1", "Krämer", "r1", 4, 3, role = "Händler")
         save.world.addNpc(npc)
-        val echt = Item("i5", "Frisch geschmiedeter Haken", holder = Item.holderNpc("n1"))
-        save.world.addItem(echt)
+        val real = Item("i5", "Frisch geschmiedeter Haken", holder = Item.holderNpc("n1"))
+        save.world.addItem(real)
 
-        // erhalte:i5 nur gültig, wenn i5 als neuesItemId übergeben wird
-        val ohne = WhitelistCatalog.resolve(save, listOf("erhalte:i5"), emptySet(), neuesItemId = null)
-        assertTrue(ohne.isEmpty())
+        // erhalte:i5 is valid only when i5 is passed as newItemId
+        val without = WhitelistCatalog.resolve(save, listOf("erhalte:i5"), emptySet(), newItemId = null)
+        assertTrue(without.isEmpty())
 
-        val mit = WhitelistCatalog.resolve(save, listOf("erhalte:i5"), emptySet(), neuesItemId = "i5")
-        assertEquals(1, mit.size)
-        assertTrue(mit.first() is Effect.GiveItemToPlayer)
+        val withItem = WhitelistCatalog.resolve(save, listOf("erhalte:i5"), emptySet(), newItemId = "i5")
+        assertEquals(1, withItem.size)
+        assertTrue(withItem.first() is Effect.GiveItemToPlayer)
     }
 }

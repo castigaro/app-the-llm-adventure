@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Helleres Indigo für Akzente (Buttons, Icons, Links), damit sie auf
-         dunklem Untergrund gut lesbar sind. -->
+    <!-- Lighter indigo for accents (buttons, icons, links), so they are
+         easy to read on a dark background. -->
     <color name="primary">#8A7BC8</color>
     <color name="primary_dark">#6A5CA8</color>
     <color name="secondary">#F0C169</color>
-    <!-- Toolbar bleibt dunkel, damit der weiße Titel darauf gut lesbar ist. -->
+    <!-- Toolbar stays dark, so the white title on it is easy to read. -->
     <color name="toolbar_bg">#251F40</color>
 </resources>

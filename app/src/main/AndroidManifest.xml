@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Lange KI-Anfragen überstehen das Minimieren (siehe KiDienst) -->
+    <!-- Long AI requests survive minimising (see AiService) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -25,10 +25,10 @@
             </intent-filter>
         </activity>
 
-        <!-- Die isometrische Spielfläche braucht Breite — Querformat ist
-             Pflicht. Die configChanges verhindern einen Activity-Neustart
-             beim Drehen (je nach Gerät ändern sich dabei auch screenLayout
-             und smallestScreenSize). -->
+        <!-- The isometric playing field needs width – landscape is
+             mandatory. The configChanges prevent an activity restart
+             on rotation (depending on the device, screenLayout and
+             smallestScreenSize change as well). -->
         <activity
             android:name=".GameActivity"
             android:exported="false"
@@ -36,9 +36,9 @@
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
 
-        <!-- Kein Neustart beim Drehen, damit nichts flackert. Die
-             Story-Synthese selbst läuft im StoryWeber und übersteht auch eine
-             Neuerstellung. -->
+        <!-- No restart on rotation, so nothing flickers. The story
+             synthesis itself runs in the StoryWeaver and also survives a
+             recreation. -->
         <activity
             android:name=".NewGameActivity"
             android:exported="false"
@@ -66,7 +66,7 @@
             android:parentActivityName=".MainActivity" />
 
         <service
-            android:name=".hintergrund.KiDienst"
+            android:name=".background.AiService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

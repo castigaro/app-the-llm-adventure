@@ -19,25 +19,25 @@ class SaveStoreTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Before
-    fun aufraeumen() {
+    fun cleanUp() {
         SaveStore.resetForTest()
         File(context.filesDir, "saves").deleteRecursively()
     }
 
     @Test
-    fun `Spielstand ueberlebt Speichern und Neuladen von der Platte`() {
+    fun `save game survives saving and reloading from disk`() {
         val save = DemoWorld.newSave("Welt A")
         SaveStore.add(context, save)
 
-        SaveStore.resetForTest() // In-Memory-Cache verwerfen → Datei zählt
-        val geladen = SaveStore.get(context, save.id)!!
+        SaveStore.resetForTest() // discard the in-memory cache → the file counts
+        val loaded = SaveStore.get(context, save.id)!!
 
-        assertEquals("Welt A", geladen.name)
-        assertEquals(save.world.rooms.keys, geladen.world.rooms.keys)
+        assertEquals("Welt A", loaded.name)
+        assertEquals(save.world.rooms.keys, loaded.world.rooms.keys)
     }
 
     @Test
-    fun `jeder Spielstand bekommt seine eigene Datei`() {
+    fun `every save game gets its own file`() {
         val a = DemoWorld.newSave("Welt A")
         val b = DemoWorld.newSave("Welt B")
         SaveStore.add(context, a)
@@ -48,34 +48,34 @@ class SaveStoreTest {
     }
 
     @Test
-    fun `update schreibt nur die eigene Datei`() {
+    fun `update writes only its own file`() {
         val a = DemoWorld.newSave("Welt A")
         val b = DemoWorld.newSave("Welt B")
         SaveStore.add(context, a)
         SaveStore.add(context, b)
 
-        val bInhaltVorher = SaveStore.fileFor(context, b.id).readText()
+        val bContentBefore = SaveStore.fileFor(context, b.id).readText()
         a.name = "Welt A umbenannt"
         SaveStore.update(context, a)
 
-        assertEquals(bInhaltVorher, SaveStore.fileFor(context, b.id).readText())
+        assertEquals(bContentBefore, SaveStore.fileFor(context, b.id).readText())
         SaveStore.resetForTest()
         assertEquals("Welt A umbenannt", SaveStore.get(context, a.id)!!.name)
     }
 
     @Test
-    fun `atomarer Write laesst keine Temp-Datei zurueck`() {
+    fun `atomic write leaves no temp file behind`() {
         val save = DemoWorld.newSave("Welt A")
         SaveStore.add(context, save)
         SaveStore.update(context, save)
 
-        val reste = File(context.filesDir, "saves")
+        val leftovers = File(context.filesDir, "saves")
             .listFiles { f -> f.name.endsWith(".tmp") }
-        assertEquals(0, reste?.size ?: 0)
+        assertEquals(0, leftovers?.size ?: 0)
     }
 
     @Test
-    fun `delete entfernt Datei und Cache-Eintrag`() {
+    fun `delete removes the file and the cache entry`() {
         val save = DemoWorld.newSave("Welt A")
         SaveStore.add(context, save)
         SaveStore.delete(context, save)
@@ -87,21 +87,21 @@ class SaveStoreTest {
     }
 
     @Test
-    fun `newest liefert den zuletzt aktualisierten Stand`() {
-        val alt = DemoWorld.newSave("Alt")
-        val neu = DemoWorld.newSave("Neu")
-        SaveStore.add(context, alt)
-        SaveStore.add(context, neu)
-        alt.updatedAt = 1000L
-        neu.updatedAt = 2000L
-        SaveStore.add(context, alt)
-        SaveStore.add(context, neu)
+    fun `newest returns the most recently updated save`() {
+        val old = DemoWorld.newSave("Alt")
+        val newer = DemoWorld.newSave("Neu")
+        SaveStore.add(context, old)
+        SaveStore.add(context, newer)
+        old.updatedAt = 1000L
+        newer.updatedAt = 2000L
+        SaveStore.add(context, old)
+        SaveStore.add(context, newer)
 
         assertEquals("Neu", SaveStore.newest(context)!!.name)
     }
 
     @Test
-    fun `kaputte Datei wird beim Laden uebersprungen`() {
+    fun `broken file is skipped on load`() {
         val save = DemoWorld.newSave("Welt A")
         SaveStore.add(context, save)
         File(context.filesDir, "saves/kaputt.json").writeText("{nicht json")

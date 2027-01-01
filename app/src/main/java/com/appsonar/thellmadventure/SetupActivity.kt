@@ -7,10 +7,10 @@ import androidx.appcompat.app.AppCompatActivity
 import com.appsonar.thellmadventure.databinding.ActivitySetupBinding
 
 /**
- * Freundlicher Einrichtungsbildschirm, wenn noch kein API-Key hinterlegt ist.
- * Dieses Spiel LEBT von der KI-Generierung — ohne Key gibt es bewusst keine
- * Offline-Inhalte. Von hier aus geht es zu den Key-Portalen und zu den
- * App-Einstellungen.
+ * Friendly setup screen shown when no API key is stored yet.
+ * This game LIVES on AI generation – without a key there is deliberately no
+ * offline content. From here the player gets to the key portals and to the
+ * app settings.
  */
 class SetupActivity : AppCompatActivity() {
 

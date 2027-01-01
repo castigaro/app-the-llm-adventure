@@ -6,9 +6,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-/** Ein Beitrag im Gesprächsverlauf mit einer Spielfigur. */
+/** One message in the dialogue history with a character. */
 class DialogMessage(
-    val role: String, // ROLE_PLAYER oder ROLE_NPC
+    val role: String, // ROLE_PLAYER or ROLE_NPC
     val text: String,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -28,14 +28,14 @@ class DialogMessage(
 }
 
 /**
- * Ein kompletter Spielstand: die manifestierte Welt plus Spielerposition,
- * Aussehen, Gesprächsverläufe und Metadaten. Anders als bei Kap-Krakenzahn
- * gibt es keinen Seed — die von der KI erschaffene Welt selbst wird
- * gespeichert, denn sie ist aus nichts rekonstruierbar.
+ * A complete save: the manifested world plus player position, appearance,
+ * dialogue histories and metadata. Unlike Kap-Krakenzahn there is no seed –
+ * the world created by the AI is itself saved, because it cannot be
+ * reconstructed from anything.
  *
- * [roomId] == [ORT_DRAUSSEN] bedeutet: der Spieler steht auf der Außenkarte,
- * [ptx]/[pty] sind dann GLOBALE Kartenkacheln. In Innenräumen sind es wie
- * bisher lokale Raumkacheln.
+ * [roomId] == [PLACE_OUTDOORS] means: the player stands on the outdoor map,
+ * and [ptx]/[pty] are then GLOBAL map tiles. In interiors they are local
+ * room tiles as before.
  */
 class GameSave(
     val id: String = UUID.randomUUID().toString(),
@@ -50,16 +50,16 @@ class GameSave(
     val playerLook: Look = Look(),
     val dialogHistories: MutableMap<String, MutableList<DialogMessage>> = mutableMapOf(),
     var finished: Boolean = false,
-    // Einmaliger Hinweis, sobald die Welt groß wird (Anfragen wachsen mit).
+    // One-time hint as soon as the world gets large (requests grow with it).
     var growthHintShown: Boolean = false,
-    /** Spielstands-Format; Stände < [VERSION] sind aus der Zeit vor der Außenwelt. */
+    /** Save format; saves < [VERSION] date from before the outdoor world. */
     var version: Int = VERSION,
 ) {
 
     fun historyFor(npcId: String): MutableList<DialogMessage> =
         dialogHistories.getOrPut(npcId) { mutableListOf() }
 
-    /** Tiefe Kopie mit neuer Id — Grundlage für manuelle Spielstands-Klone. */
+    /** Deep copy with a new id – basis for manual save clones. */
     fun cloneAs(newName: String): GameSave {
         val copy = fromJson(toJson())
         return GameSave(
@@ -102,11 +102,11 @@ class GameSave(
     }
 
     companion object {
-        /** Aktuelles Format. 1 = nur Räume (vor der Außenwelt), 2 = Außenkarte. */
+        /** Current format. 1 = rooms only (before the outdoor world), 2 = outdoor map. */
         const val VERSION = 2
 
-        /** roomId-Wert, wenn der Spieler auf der Außenkarte steht. */
-        const val ORT_DRAUSSEN = "draussen"
+        /** roomId value when the player stands on the outdoor map. */
+        const val PLACE_OUTDOORS = "draussen"
 
         fun fromJson(json: JSONObject): GameSave {
             val save = GameSave(
@@ -122,7 +122,7 @@ class GameSave(
                 playerLook = Look.fromJson(json.optJSONObject("playerLook")),
                 finished = json.optBoolean("finished", false),
                 growthHintShown = json.optBoolean("growthHintShown", false),
-                // Fehlende Version = Spielstand aus der Zeit vor der Außenwelt.
+                // Missing version = save from before the outdoor world.
                 version = json.optInt("version", 1),
             )
             json.optJSONObject("dialogHistories")?.let { obj ->

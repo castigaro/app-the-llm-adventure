@@ -17,16 +17,16 @@ import com.appsonar.common.update.UpdateUi
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.data.SaveStore
 import com.appsonar.thellmadventure.databinding.ActivityMainBinding
-import com.appsonar.thellmadventure.hintergrund.StoryWeber
+import com.appsonar.thellmadventure.background.StoryWeaver
 import kotlinx.coroutines.launch
 
 /**
- * Der Hauptbildschirm: Titel, Spielstandsliste, „Weiterspielen" und „Neues
- * Spiel". Trägt das App-Menü (App-Einstellungen mit Provider/API-Key,
- * Update-Prüfung, Hilfe) — strikt getrennt vom In-Game-Menü.
+ * The main screen: title, save list, „Weiterspielen" and „Neues
+ * Spiel". Carries the app menu (app settings with provider/API key,
+ * update check, help) – strictly separate from the in-game menu.
  *
- * Key-Gate: Ohne hinterlegten API-Key führt jeder Spielstart zum
- * Einrichtungsbildschirm — dieses Spiel lebt von der KI-Generierung.
+ * Key gate: without a stored API key every game start leads to the
+ * setup screen – this game lives on AI generation.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -45,7 +45,7 @@ class MainActivity : AppCompatActivity() {
         binding.saveList.adapter = adapter
 
         binding.buttonContinue.setOnClickListener {
-            // „Weiterspielen" nimmt den neuesten LADBAREN Stand (aktuelles Format).
+            // „Weiterspielen" takes the newest LOADABLE save (current format).
             SaveStore.getAll(this)
                 .filter { it.version >= GameSave.VERSION }
                 .maxByOrNull { it.updatedAt }
@@ -55,10 +55,10 @@ class MainActivity : AppCompatActivity() {
 
         UpdateUi.checkSilently(this, binding.root, updateChecker)
 
-        // Eine verlassene Geschichte webt im Hintergrund weiter — fertig taucht sie hier auf.
+        // An abandoned story keeps weaving in the background – once done, it shows up here.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                StoryWeber.stand.collect { if (it is StoryWeber.Stand.Fertig) refreshSaves() }
+                StoryWeaver.state.collect { if (it is StoryWeaver.State.Done) refreshSaves() }
             }
         }
     }
@@ -103,7 +103,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openSave(save: GameSave) {
         if (save.version < GameSave.VERSION) {
-            // Spielstände aus der Zeit vor der Außenkarte sind nicht mehr ladbar.
+            // Saves from the time before the outdoor map can no longer be loaded.
             AlertDialog.Builder(this)
                 .setTitle(R.string.save_old_format_title)
                 .setMessage(getString(R.string.save_old_format_message, save.name))

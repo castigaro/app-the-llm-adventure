@@ -9,80 +9,80 @@ import com.appsonar.thellmadventure.world.Prop
 import com.appsonar.thellmadventure.world.Wall
 
 /**
- * Baut situativ aus dem Weltzustand die Liste der erlaubten Effekt-IDs und
- * löst KI-gemeldete IDs zu echten [Effect]s auf — das Herzstück des
- * Sicherheitsmodells (Whitelist-Muster aus Kap-Krakenzahn). Die KI darf nur
- * anstoßen, was hier vorab als gültig aufgeführt ist; alles andere wird
- * verworfen. So kann kein Prompt das Spiel kaputt machen.
+ * Builds the list of allowed effect IDs from the world state for the current
+ * situation and resolves AI-reported IDs to real [Effect]s – the core of the
+ * security model (whitelist pattern from Kap-Krakenzahn). The AI may only
+ * trigger what is listed here as valid in advance; everything else is
+ * discarded. This way no prompt can break the game.
  *
- * Effekt-IDs (Textform für den Prompt und die Antwort):
- *   gib:iX                 — Figur übergibt Gegenstand iX
- *   zustand:pX.key=an/aus  — Requisite pX bekommt Zustand key
- *   oeffne:rX.WAND.pos     — verschlossene Tür entriegeln
- *   nimm:iX                — Gegenstand iX aus Requisite ins Inventar
- *   verbrauche:iX          — Gegenstand iX aus dem Inventar entfernen
- *   erhalte:iX             — versteckten/NPC-Gegenstand iX ins Inventar
- *   fakt:<text>            — freier Fakt
- *   ende                   — geheimes Ziel erreicht (nur wenn tatsächlich erfüllt)
+ * Effect IDs (text form for the prompt and the response):
+ *   gib:iX                 – figure hands over item iX
+ *   zustand:pX.key=an/aus  – prop pX gets state key
+ *   oeffne:rX.WALL.pos     – unlock a locked door
+ *   nimm:iX                – item iX from a prop into the inventory
+ *   verbrauche:iX          – remove item iX from the inventory
+ *   erhalte:iX             – hidden/NPC item iX into the inventory
+ *   fakt:<text>            – free fact
+ *   ende                   – secret goal reached (only if actually fulfilled)
  */
 object WhitelistCatalog {
 
-    /** Erlaubte Effekt-IDs für ein Gespräch mit [npc]. */
+    /** Allowed effect IDs for a conversation with [npc]. */
     fun forDialog(save: GameSave, npc: Npc): List<String> {
         val ids = mutableListOf<String>()
         val world = save.world
-        // Gegenstände, die diese Figur besitzt
+        // Items this figure owns
         world.items.values.filter { it.holder == Item.holderNpc(npc.id) }
             .forEach { ids.add("gib:${it.id}") }
-        // Türen im Raum der Figur entriegeln (Figur „kennt den Code").
-        // Draußen (npc.roomId = Parzellen-Id) gibt es keine Türen.
+        // Unlock doors in the figure's room (the figure "knows the code").
+        // Outdoors (npc.roomId = parcel id) there are no doors.
         world.room(npc.roomId)?.doors?.filter { it.locked }?.forEach { door ->
             ids.add("oeffne:${npc.roomId}.${door.wall.name}.${door.pos}")
         }
-        // Requisiten-Zustände am Ort der Figur (Raum oder Parzelle)
-        world.ortProps(npc.roomId).forEach { prop ->
+        // Prop states at the figure's place (room or parcel)
+        world.placeProps(npc.roomId).forEach { prop ->
             PROP_STATES.forEach { key -> ids.add("zustand:${prop.id}.$key=an"); ids.add("zustand:${prop.id}.$key=aus") }
         }
         ids.add("fakt")
         return ids
     }
 
-    /** Erlaubte Effekt-IDs für eine Interaktion mit [prop] am Ort [ortId]. */
-    fun forMutation(save: GameSave, ortId: String, prop: Prop, withItem: Item?): List<String> {
+    /** Allowed effect IDs for an interaction with [prop] at place [placeId]. */
+    fun forMutation(save: GameSave, placeId: String, prop: Prop, withItem: Item?): List<String> {
         val ids = mutableListOf<String>()
-        // Zustände genau DIESER Requisite
+        // States of exactly THIS prop
         PROP_STATES.forEach { key -> ids.add("zustand:${prop.id}.$key=an"); ids.add("zustand:${prop.id}.$key=aus") }
-        // In dieser Requisite liegender Gegenstand aufnehmbar
+        // An item lying in this prop can be picked up
         prop.itemId?.let { ids.add("nimm:$it") }
-        // Der benutzte Gegenstand kann verbraucht werden
+        // The used item can be consumed
         withItem?.let { ids.add("verbrauche:${it.id}") }
-        // Türen dieses Raums entriegeln (draußen gibt es keine)
-        save.world.room(ortId)?.doors?.filter { it.locked }?.forEach { door ->
-            ids.add("oeffne:$ortId.${door.wall.name}.${door.pos}")
+        // Unlock doors of this room (there are none outdoors)
+        save.world.room(placeId)?.doors?.filter { it.locked }?.forEach { door ->
+            ids.add("oeffne:$placeId.${door.wall.name}.${door.pos}")
         }
         ids.add("fakt")
         return ids
     }
 
     /**
-     * Löst eine Liste KI-gemeldeter Effekt-IDs gegen die [erlaubt]-Whitelist
-     * auf. Nicht gelistete oder unlesbare IDs werden verworfen. [neuesItem]
-     * ist, falls vorhanden, ein separat validierter Gegenstand für `erhalte`.
+     * Resolves a list of AI-reported effect IDs against the [allowed]
+     * whitelist. Unlisted or unreadable IDs are discarded. [newItemId] is,
+     * if present, the ID of a separately validated item for `erhalte`.
      */
     fun resolve(
         save: GameSave,
-        gemeldet: List<String>,
-        erlaubt: Set<String>,
-        neuesItemId: String? = null,
+        reported: List<String>,
+        allowed: Set<String>,
+        newItemId: String? = null,
     ): List<Effect> {
         val world = save.world
         val effects = mutableListOf<Effect>()
-        gemeldet.forEach { raw ->
+        reported.forEach { raw ->
             val id = raw.trim()
             when {
                 id.startsWith("fakt:") -> effects.add(Effect.AddFact(id.removePrefix("fakt:").trim().take(140)))
-                id == "fakt" -> {} // ohne Inhalt ignorieren
-                id !in erlaubt && !id.startsWith("erhalte:") -> {} // nicht gewhitelistet → verwerfen
+                id == "fakt" -> {} // ignore without content
+                id !in allowed && !id.startsWith("erhalte:") -> {} // not whitelisted → discard
                 id.startsWith("gib:") -> world.items[id.removePrefix("gib:")]?.let {
                     effects.add(Effect.GiveItemToPlayer(it.id))
                 }
@@ -93,9 +93,9 @@ object WhitelistCatalog {
                     effects.add(Effect.ConsumeItem(it.id))
                 }
                 id.startsWith("erhalte:") -> {
-                    // Nur der separat validierte neue Gegenstand ist erlaubt.
+                    // Only the separately validated new item is allowed.
                     val itemId = id.removePrefix("erhalte:")
-                    if (itemId == neuesItemId) world.items[itemId]?.let {
+                    if (itemId == newItemId) world.items[itemId]?.let {
                         effects.add(Effect.GiveItemToPlayer(it.id))
                     }
                 }
@@ -126,7 +126,7 @@ object WhitelistCatalog {
     }
 
     private fun parseDoor(id: String): Triple<String, Wall, Int>? {
-        // oeffne:rX.WAND.pos
+        // oeffne:rX.WALL.pos
         val parts = id.removePrefix("oeffne:").split('.')
         if (parts.size != 3) return null
         val wall = runCatching { Wall.valueOf(parts[1].uppercase()) }.getOrNull() ?: return null

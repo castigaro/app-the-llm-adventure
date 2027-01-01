@@ -56,15 +56,15 @@ class ParcelGenApiTest {
         put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
     }.toString())
 
-    /** Welt mit einer Startparzelle bei (0,0); der Spieler steht draußen. */
+    /** World with a start parcel at (0,0); the player is outdoors. */
     private fun saveWithStart(): GameSave {
         val world = WorldState()
         world.outdoor = OutdoorMap()
         world.outdoor!!.addParcel(Parcel(world.nextId("g"), 0, 0, "Startwiese"))
-        return GameSave(name = "T", world = world, roomId = GameSave.ORT_DRAUSSEN, ptx = 5, pty = 5)
+        return GameSave(name = "T", world = world, roomId = GameSave.PLACE_OUTDOORS, ptx = 5, pty = 5)
     }
 
-    private fun validAnswer(zielHier: Boolean = false): String = JSONObject().apply {
+    private fun validAnswer(goalHere: Boolean = false): String = JSONObject().apply {
         put("parzelle", JSONObject().apply {
             put("name", "Nebliges Moor")
             put("palette", "moos")
@@ -77,23 +77,23 @@ class ParcelGenApiTest {
             put("figuren", JSONArray())
         })
         put("fakt", "Im Moor blubbert es.")
-        put("zielHier", zielHier)
+        put("zielHier", goalHere)
     }.toString()
 
     private fun hiddenGoal(save: GameSave): Item {
         val world = save.world
-        val ziel = Item(world.nextId("i"), "Amulett", holder = StorySynthApi.HOLDER_HIDDEN)
-        world.addItem(ziel)
+        val goal = Item(world.nextId("i"), "Amulett", holder = StorySynthApi.HOLDER_HIDDEN)
+        world.addItem(goal)
         world.story = Story(
-            titel = "Das Echo",
-            praemisse = "Etwas wartet.",
-            geheimesZiel = SecretGoal(GoalType.BESITZE_ITEM, ziel.id, umschreibung = "Das Amulett"),
+            title = "Das Echo",
+            premise = "Etwas wartet.",
+            secretGoal = SecretGoal(GoalType.BESITZE_ITEM, goal.id, paraphrase = "Das Amulett"),
         )
-        return ziel
+        return goal
     }
 
     @Test
-    fun `erzeugte Parzelle wird manifestiert und verdrahtet`() {
+    fun `generated parcel is manifested and wired up`() {
         val save = saveWithStart()
         server.enqueue(anthropic(validAnswer()))
 
@@ -102,15 +102,15 @@ class ParcelGenApiTest {
         assertEquals(parcel, save.world.outdoor!!.parcelAt(1, 0))
         assertEquals("Nebliges Moor", parcel.name)
         assertTrue(parcel.props.any { it.name == "Moorkiste" })
-        // Entdeckung ist als Fakt manifestiert
+        // Discovery is manifested as a fact
         assertTrue(save.world.facts.any { it.contains("aufgedeckt") })
         assertEquals(1, server.requestCount)
     }
 
     @Test
-    fun `Prompt nennt die Nahtkanten existierender Nachbarn woertlich`() {
+    fun `prompt quotes the seam edges of existing neighbours verbatim`() {
         val save = saveWithStart()
-        // Markante Ostkante der Startparzelle
+        // Distinctive east edge of the start parcel
         val start = save.world.outdoor!!.parcelAt(0, 0)!!
         for (ly in 0 until 12) start.setTerrainLocal(11, ly, if (ly < 6) Terrain.WEG else Terrain.GRAS)
         server.enqueue(anthropic(validAnswer()))
@@ -123,9 +123,9 @@ class ParcelGenApiTest {
     }
 
     @Test
-    fun `ungueltige Antwort wird einmal mit Fehlertext erneut versucht`() {
+    fun `invalid answer is retried once with an error text`() {
         val save = saveWithStart()
-        server.enqueue(anthropic("{}")) // gültiges JSON, aber ohne 'parzelle'
+        server.enqueue(anthropic("{}")) // valid JSON, but without 'parzelle'
         server.enqueue(anthropic(validAnswer()))
 
         val parcel = ParcelGenApi.generate(context, save, gx = 0, gy = 1)
@@ -136,33 +136,33 @@ class ParcelGenApiTest {
     }
 
     @Test
-    fun `Zielobjekt wird vor der Mindestortzahl nicht platziert`() {
+    fun `goal object is not placed before the minimum place count`() {
         val save = saveWithStart()
-        val ziel = hiddenGoal(save)
-        server.enqueue(anthropic(validAnswer(zielHier = true)))
+        val goal = hiddenGoal(save)
+        server.enqueue(anthropic(validAnswer(goalHere = true)))
 
         ParcelGenApi.generate(context, save, gx = 1, gy = 0)
 
-        // Der Guard ignoriert zielHier: Das Ziel bleibt verborgen (erst 2 Orte).
-        assertEquals(StorySynthApi.HOLDER_HIDDEN, ziel.holder)
+        // The guard ignores zielHier: the goal stays hidden (only 2 places so far).
+        assertEquals(StorySynthApi.HOLDER_HIDDEN, goal.holder)
     }
 
     @Test
-    fun `Zielobjekt darf ab der Mindestortzahl versteckt werden`() {
+    fun `goal object may be hidden once the minimum place count is reached`() {
         val save = saveWithStart()
-        val ziel = hiddenGoal(save)
-        // Karte bis zur Mindestortzahl auffüllen (mit dem Neuen erreicht)
+        val goal = hiddenGoal(save)
+        // Fill the map up to the minimum place count (reached with the new one)
         val outdoor = save.world.outdoor!!
         var gx = 0
-        while (save.world.orteCount() < com.appsonar.thellmadventure.world.Limits.ZIEL_MIN_ORTE - 1) {
+        while (save.world.placeCount() < com.appsonar.thellmadventure.world.Limits.GOAL_MIN_PLACES - 1) {
             gx++
             outdoor.addParcel(Parcel(save.world.nextId("g"), gx, 1, "Füllgebiet"))
         }
-        server.enqueue(anthropic(validAnswer(zielHier = true)))
+        server.enqueue(anthropic(validAnswer(goalHere = true)))
 
         val parcel = ParcelGenApi.generate(context, save, gx = 1, gy = 0)
 
-        assertTrue(ziel.holder.startsWith("prop:"))
-        assertTrue(parcel.props.any { it.itemId == ziel.id })
+        assertTrue(goal.holder.startsWith("prop:"))
+        assertTrue(parcel.props.any { it.itemId == goal.id })
     }
 }

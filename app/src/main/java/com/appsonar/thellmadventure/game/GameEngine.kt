@@ -6,44 +6,44 @@ import com.appsonar.thellmadventure.world.PROP_STATES
 import com.appsonar.thellmadventure.world.Wall
 
 /**
- * Alles, was den Weltzustand verändert, läuft als [Effect] durch diese
- * deterministische Engine — auch KI-Antworten dürfen nur gefilterte Effekte
- * auslösen (Whitelist-Muster aus Kap-Krakenzahn). Jede Änderung hinterlässt
- * einen Fakt im Welt-Gedächtnis.
+ * Everything that changes the world state runs as an [Effect] through this
+ * deterministic engine – AI responses, too, may only trigger filtered effects
+ * (whitelist pattern from Kap-Krakenzahn). Every change leaves
+ * a fact in the world memory.
  */
 sealed class Effect {
 
-    /** Gegenstand aus einer Requisite ins Inventar — verschwindet aus dem Raum. */
+    /** Item from a prop into the inventory – disappears from the room. */
     class TakeItem(val itemId: String) : Effect()
 
-    /** Gegenstand aus dem Inventar entfernen (verbraucht). */
+    /** Remove an item from the inventory (consumed). */
     class ConsumeItem(val itemId: String) : Effect()
 
-    /** Eine Figur übergibt einen Gegenstand an den Spieler. */
+    /** A character hands an item to the player. */
     class GiveItemToPlayer(val itemId: String) : Effect()
 
-    /** Zustand einer Requisite setzen (nur Schlüssel aus PROP_STATES). */
+    /** Set a state of a prop (only keys from PROP_STATES). */
     class SetPropState(val propId: String, val key: String, val value: Boolean) : Effect()
 
-    /** Eine verschlossene Tür entriegeln. */
+    /** Unlock a locked door. */
     class UnlockDoor(val roomId: String, val wall: Wall, val pos: Int) : Effect()
 
-    /** Eine Fähigkeit erlangen (muss bereits in world.skills liegen). */
+    /** Gain a skill (must already be in world.skills). */
     class TeachSkill(val skillId: String) : Effect()
 
-    /** Freier Fakt ins Welt-Gedächtnis. */
+    /** Free-form fact into the world memory. */
     class AddFact(val text: String) : Effect()
 
-    /** Das geheime Ziel ist erreicht — Spielende. */
+    /** The secret goal is reached – end of the game. */
     object EndGame : Effect()
 }
 
 object GameEngine {
 
     /**
-     * Wendet Effekte in Reihenfolge an. Unbekannte Referenzen werden still
-     * übersprungen (defensiv gegen KI-Antwortdrift); alles Angewandte
-     * hinterlässt einen Fakt.
+     * Applies effects in order. Unknown references are skipped silently
+     * (defensive against AI response drift); everything applied
+     * leaves a fact.
      */
     fun apply(save: GameSave, effects: List<Effect>) {
         val world = save.world
@@ -68,10 +68,10 @@ object GameEngine {
                 }
                 is Effect.GiveItemToPlayer -> {
                     val item = world.items[effect.itemId] ?: return@forEach
-                    val vorher = item.holder
+                    val before = item.holder
                     item.holder = Item.HOLDER_INVENTORY
-                    if (vorher.startsWith("npc:")) {
-                        world.addFact("${vorher.removePrefix("npc:")} gab ${item.id} an Spieler")
+                    if (before.startsWith("npc:")) {
+                        world.addFact("${before.removePrefix("npc:")} gab ${item.id} an Spieler")
                     } else {
                         world.addFact("Spieler erhielt ${item.id}")
                     }

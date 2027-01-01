@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Farben kommen aus dem gemeinsamen Theme.AppSonar (common/android);
-         die eigene Palette liefert values/colors.xml bzw. values-night/. -->
+    <!-- Colours come from the shared Theme.AppSonar (common/android);
+         the app's own palette comes from values/colors.xml or values-night/. -->
     <style name="Theme.TheLlmAdventure" parent="Theme.AppSonar" />
 
     <style name="HelpHeading">

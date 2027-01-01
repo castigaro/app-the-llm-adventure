@@ -7,11 +7,11 @@ import com.appsonar.thellmadventure.world.Parcel
 import com.appsonar.thellmadventure.world.Room
 
 /**
- * Verdichtet den kompletten Weltzustand in einen knappen deutschen
- * Lagebericht für die KI-Prompts — eine Zeile pro Entität, Kurz-IDs,
- * entfernte Räume nur namentlich, Fakten gekappt. Das ist das
- * tokensparende „Gedächtnis", über das die KI weiß, was es schon gibt
- * und was sie wiederverwenden kann.
+ * Condenses the complete world state into a brief German status
+ * report for the AI prompts – one line per entity, short ids,
+ * distant rooms by name only, facts capped. This is the
+ * token-saving "memory" through which the AI knows what already exists
+ * and what it can reuse.
  */
 object StateDigest {
 
@@ -25,20 +25,20 @@ object StateDigest {
         )
         world.story?.let { story ->
             sb.appendLine(
-                "STORY „${story.titel}“: ${story.praemisse} " +
-                    "GEHEIMES ZIEL: ${story.geheimesZiel.typ.name.lowercase()} ${story.geheimesZiel.zielId}" +
-                    (story.geheimesZiel.zustandKey?.let { ".$it" } ?: "") +
-                    " (${story.geheimesZiel.umschreibung})"
+                "STORY „${story.title}“: ${story.premise} " +
+                    "GEHEIMES ZIEL: ${story.secretGoal.type.name.lowercase()} ${story.secretGoal.goalId}" +
+                    (story.secretGoal.stateKey?.let { ".$it" } ?: "") +
+                    " (${story.secretGoal.paraphrase})"
             )
         }
 
-        // Außenkarte: aktuelle Parzelle + Nachbarn in voller Zeile, Rest namentlich
+        // Outdoor map: current parcel + neighbors as a full line, the rest by name
         val outdoor = world.outdoor
-        val currentParcel = if (save.roomId == GameSave.ORT_DRAUSSEN) {
+        val currentParcel = if (save.roomId == GameSave.PLACE_OUTDOORS) {
             outdoor?.parcelForTile(save.ptx, save.pty)
         } else null
         if (outdoor != null && outdoor.parcels.isNotEmpty()) {
-            val nahIds = buildSet {
+            val nearIds = buildSet {
                 currentParcel?.let { p ->
                     add(p.id)
                     listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1).forEach { (dx, dy) ->
@@ -47,17 +47,17 @@ object StateDigest {
                 }
             }
             sb.appendLine("GEBIET (Außenkarte, 12×12-Parzellen):")
-            outdoor.parcels.values.filter { it.id in nahIds || nahIds.isEmpty() }
+            outdoor.parcels.values.filter { it.id in nearIds || nearIds.isEmpty() }
                 .forEach { sb.appendLine(parcelLine(it, outdoor)) }
-            val ferneParzellen = outdoor.parcels.values.filter { it.id !in nahIds && nahIds.isNotEmpty() }
-            if (ferneParzellen.isNotEmpty()) {
-                sb.appendLine("(weitere: ${ferneParzellen.joinToString(", ") { "${it.id} ${it.name}" }})")
+            val distantParcels = outdoor.parcels.values.filter { it.id !in nearIds && nearIds.isNotEmpty() }
+            if (distantParcels.isNotEmpty()) {
+                sb.appendLine("(weitere: ${distantParcels.joinToString(", ") { "${it.id} ${it.name}" }})")
             }
         }
 
-        // Räume: aktueller + angrenzende in voller Zeile, Rest nur namentlich.
-        // Draußen zählen die Innenräume hinter den Gebäuden der aktuellen
-        // Parzelle als angrenzend.
+        // Rooms: current + adjacent ones as a full line, the rest by name only.
+        // Outdoors, the interior rooms behind the buildings of the current
+        // parcel count as adjacent.
         val currentRoom = world.room(save.roomId)
         val detailIds = buildSet {
             currentRoom?.let { room ->
@@ -71,15 +71,15 @@ object StateDigest {
         if (world.rooms.isNotEmpty()) {
             sb.appendLine("RÄUME:")
             world.rooms.values.filter { it.id in detailIds }.forEach { sb.appendLine(roomLine(it)) }
-            val ferne = world.rooms.values.filter { it.id !in detailIds }
-            if (ferne.isNotEmpty()) {
-                sb.appendLine("(weitere: ${ferne.joinToString(", ") { "${it.id} ${it.name}" }})")
+            val distant = world.rooms.values.filter { it.id !in detailIds }
+            if (distant.isNotEmpty()) {
+                sb.appendLine("(weitere: ${distant.joinToString(", ") { "${it.id} ${it.name}" }})")
             }
         }
 
         if (world.npcs.isNotEmpty()) {
             sb.appendLine("FIGUREN: " + world.npcs.values.joinToString("; ") { npc ->
-                "${npc.id} ${npc.name}@${npc.roomId} (${npc.rolle})"
+                "${npc.id} ${npc.name}@${npc.roomId} (${npc.role})"
             })
         }
 
@@ -99,49 +99,49 @@ object StateDigest {
             })
         }
 
-        val fakten = world.facts.takeLast(Limits.MAX_FAKTEN_DIGEST).reversed()
-        if (fakten.isNotEmpty()) {
-            sb.appendLine("FAKTEN(neueste zuerst, max ${Limits.MAX_FAKTEN_DIGEST}): " + fakten.joinToString("; "))
+        val facts = world.facts.takeLast(Limits.MAX_FACTS_DIGEST).reversed()
+        if (facts.isNotEmpty()) {
+            sb.appendLine("FAKTEN(neueste zuerst, max ${Limits.MAX_FACTS_DIGEST}): " + facts.joinToString("; "))
         }
 
-        if (save.roomId == GameSave.ORT_DRAUSSEN) {
-            val wo = currentParcel?.let { " in ${it.id} ${it.name}" }.orEmpty()
-            sb.append("SPIELER: draußen$wo, Kachel(${save.ptx},${save.pty})")
+        if (save.roomId == GameSave.PLACE_OUTDOORS) {
+            val where = currentParcel?.let { " in ${it.id} ${it.name}" }.orEmpty()
+            sb.append("SPIELER: draußen$where, Kachel(${save.ptx},${save.pty})")
         } else {
             sb.append("SPIELER: ${save.roomId} Kachel(${save.ptx},${save.pty})")
         }
         return sb.toString()
     }
 
-    /** Eine knappe Zeile pro Parzelle: Raster, Gebäude (Ziel/Schloss), Requisiten, Figuren. */
+    /** One brief line per parcel: grid, buildings (target/lock), props, characters. */
     fun parcelLine(parcel: Parcel, outdoor: OutdoorMap): String {
-        val gebaeude = parcel.buildingIds.mapNotNull { outdoor.buildings[it] }.joinToString("; ") { b ->
+        val building = parcel.buildingIds.mapNotNull { outdoor.buildings[it] }.joinToString("; ") { b ->
             val lock = if (b.locked) ":zu" + (b.lockHint?.let { "(\"$it\")" } ?: "") else ""
             "${b.id} ${b.name}$lock→${b.targetRoomId ?: "?"}"
         }
         val props = parcel.props.joinToString(" ") { prop ->
-            val zustaende = prop.states.filterValues { it }.keys.map { if (it == "verschlossen") "zu" else it }
-            val inhalt = prop.itemId?.let { "enthält $it" }
-            val details = (zustaende + listOfNotNull(inhalt)).joinToString(",")
+            val states = prop.states.filterValues { it }.keys.map { if (it == "verschlossen") "zu" else it }
+            val content = prop.itemId?.let { "enthält $it" }
+            val details = (states + listOfNotNull(content)).joinToString(",")
             "${prop.id} ${prop.name}" + (if (details.isBlank()) "" else "($details)")
         }
         val npcs = if (parcel.npcIds.isEmpty()) "" else " N[${parcel.npcIds.joinToString(" ")}]"
         return "${parcel.id} ${parcel.name} (${parcel.gx},${parcel.gy}) ${parcel.palette.name.lowercase()}" +
-            (if (gebaeude.isBlank()) "" else " G[$gebaeude]") +
+            (if (building.isBlank()) "" else " G[$building]") +
             (if (props.isBlank()) "" else " P[$props]") +
             npcs
     }
 
-    /** Eine knappe Zeile pro Raum: Türen, Requisiten (Zustand, Inhalt), Figuren. */
+    /** One brief line per room: doors, props (state, content), characters. */
     fun roomLine(room: Room): String {
         val doors = room.doors.joinToString("; ") { door ->
             val lock = if (door.locked) ":zu" + (door.lockHint?.let { "(\"$it\")" } ?: "") else ""
             "${door.wall.name}$lock→${door.targetRoomId ?: "?"}"
         }
         val props = room.props.joinToString(" ") { prop ->
-            val zustaende = prop.states.filterValues { it }.keys.map { if (it == "verschlossen") "zu" else it }
-            val inhalt = prop.itemId?.let { "enthält $it" }
-            val details = (zustaende + listOfNotNull(inhalt)).joinToString(",")
+            val states = prop.states.filterValues { it }.keys.map { if (it == "verschlossen") "zu" else it }
+            val content = prop.itemId?.let { "enthält $it" }
+            val details = (states + listOfNotNull(content)).joinToString(",")
             "${prop.id} ${prop.name}" + (if (details.isBlank()) "" else "($details)")
         }
         val npcs = if (room.npcIds.isEmpty()) "" else " N[${room.npcIds.joinToString(" ")}]"

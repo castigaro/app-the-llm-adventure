@@ -3,10 +3,10 @@ package com.appsonar.thellmadventure.data
 import android.content.Context
 
 /**
- * Spiel-Einstellungen in SharedPreferences (Datei "settings" — dieselbe, in
- * der das :common-Modul die Provider-/API-Key-Daten hält; die Schlüssel
- * kollidieren nicht). App-Einstellungen (Provider, Update) und
- * Spiel-Einstellungen (Audio, Vollbild) sind bewusst getrennte Bildschirme.
+ * Game settings in SharedPreferences (file "settings" – the same one in
+ * which the :common module keeps the provider/API key data; the keys do
+ * not collide). App settings (provider, update) and game settings
+ * (audio, fullscreen) are deliberately separate screens.
  */
 object AppSettings {
 
@@ -34,7 +34,7 @@ object AppSettings {
         prefs(context).edit().putBoolean("sfxEnabled", enabled).apply()
     }
 
-    /** Lautstärke von Effekten, Schritten und Umgebung. */
+    /** Volume of effects, footsteps and ambience. */
     fun sfxVolume(context: Context): Float =
         prefs(context).getFloat("sfxVolume", 0.60f)
 
@@ -42,7 +42,7 @@ object AppSettings {
         prefs(context).edit().putFloat("sfxVolume", volume.coerceIn(0f, 1f)).apply()
     }
 
-    /** Sparsame Darstellung ohne Lichtstimmung, Teilchen und Ruhebewegung. */
+    /** Economical rendering without lighting mood, particles and idle motion. */
     fun isSimpleGraphics(context: Context): Boolean =
         prefs(context).getBoolean("simpleGraphics", false)
 
@@ -50,7 +50,7 @@ object AppSettings {
         prefs(context).edit().putBoolean("simpleGraphics", enabled).apply()
     }
 
-    /** Vorlesen (TTS) von Dialogen, Kommentaren und Spielstart-Texten. */
+    /** Reading aloud (TTS) of dialogues, comments and game start texts. */
     fun isTtsEnabled(context: Context): Boolean =
         prefs(context).getBoolean("ttsEnabled", true)
 
@@ -58,7 +58,7 @@ object AppSettings {
         prefs(context).edit().putBoolean("ttsEnabled", enabled).apply()
     }
 
-    /** Standard für den Vollbildmodus des Spielbildschirms. */
+    /** Default for the fullscreen mode of the game screen. */
     fun isFullscreen(context: Context): Boolean =
         prefs(context).getBoolean("fullscreen", false)
 

@@ -10,8 +10,8 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * Liste der Spielstände auf dem Hauptbildschirm: Tippen lädt, langes
- * Drücken löscht (Muster aus Kap-Krakenzahn).
+ * List of saves on the main screen: a tap loads, a long
+ * press deletes (pattern from Kap-Krakenzahn).
  */
 class SaveAdapter(
     private val onTap: (GameSave) -> Unit,
@@ -38,14 +38,14 @@ class SaveAdapter(
         holder.name.text = save.name
         val stamp = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
             .format(Date(save.updatedAt))
-        val alt = save.version < GameSave.VERSION
-        holder.details.text = if (alt) {
+        val old = save.version < GameSave.VERSION
+        holder.details.text = if (old) {
             holder.itemView.context.getString(R.string.save_details_old, stamp)
         } else {
-            holder.itemView.context.getString(R.string.save_details, stamp, save.world.orteCount())
+            holder.itemView.context.getString(R.string.save_details, stamp, save.world.placeCount())
         }
-        // Alte Stände bleiben sichtbar (löschbar), aber erkennbar ausgegraut.
-        holder.itemView.alpha = if (alt) 0.5f else 1f
+        // Old saves stay visible (deletable), but visibly greyed out.
+        holder.itemView.alpha = if (old) 0.5f else 1f
         holder.itemView.setOnClickListener { onTap(save) }
         holder.itemView.setOnLongClickListener {
             onLongPress(save)

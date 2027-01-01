@@ -10,55 +10,55 @@ import org.junit.Test
 class FrameGateTest {
 
     @Test
-    fun `stehendes Bild ohne Animiertes stoppt die Schleife`() {
+    fun `a still image without animation stops the loop`() {
         assertEquals(
-            FrameGate.Modus.IDLE,
-            FrameGate.modus(bewegung = false, kameraRuht = true, ambientSichtbar = false),
+            FrameGate.Mode.IDLE,
+            FrameGate.mode(motion = false, cameraIdle = true, ambientVisible = false),
         )
     }
 
     @Test
-    fun `Bewegung oder wandernde Kamera erzwingen volle Bildrate`() {
+    fun `motion or a moving camera force the full frame rate`() {
         assertEquals(
-            FrameGate.Modus.VSYNC,
-            FrameGate.modus(bewegung = true, kameraRuht = true, ambientSichtbar = false),
+            FrameGate.Mode.VSYNC,
+            FrameGate.mode(motion = true, cameraIdle = true, ambientVisible = false),
         )
         assertEquals(
-            FrameGate.Modus.VSYNC,
-            FrameGate.modus(bewegung = false, kameraRuht = false, ambientSichtbar = true),
-        )
-    }
-
-    @Test
-    fun `sichtbares Geschimmer erzwingt den Ambient-Takt`() {
-        assertEquals(
-            FrameGate.Modus.AMBIENT,
-            FrameGate.modus(bewegung = false, kameraRuht = true, ambientSichtbar = true),
+            FrameGate.Mode.VSYNC,
+            FrameGate.mode(motion = false, cameraIdle = false, ambientVisible = true),
         )
     }
 
     @Test
-    fun `animierte Requisiten werden am Typ und Zustand erkannt`() {
-        // Ofen animiert nur, wenn er an ist
-        val ofen = Prop("p1", PropType.OFEN, 1, 1, "Ofen")
-        assertFalse(FrameGate.propAnimiert(ofen))
-        ofen.states["an"] = true
-        assertTrue(FrameGate.propAnimiert(ofen))
-
-        // Lampen leuchten standardmäßig, außer explizit aus
-        val lampe = Prop("p2", PropType.LAMPE, 1, 2, "Lampe")
-        assertTrue(FrameGate.propAnimiert(lampe))
-        lampe.states["an"] = false
-        assertFalse(FrameGate.propAnimiert(lampe))
-
-        // Kristalle pulsieren immer, Kisten nie
-        assertTrue(FrameGate.propAnimiert(Prop("p3", PropType.KRISTALL, 1, 3, "Kristall")))
-        assertFalse(FrameGate.propAnimiert(Prop("p4", PropType.KISTE, 1, 4, "Kiste")))
+    fun `visible shimmer forces the ambient rate`() {
+        assertEquals(
+            FrameGate.Mode.AMBIENT,
+            FrameGate.mode(motion = false, cameraIdle = true, ambientVisible = true),
+        )
     }
 
     @Test
-    fun `Gegenstands-Funkeln macht jede Requisite animiert`() {
-        val kiste = Prop("p1", PropType.KISTE, 1, 1, "Kiste", itemId = "i1")
-        assertTrue(FrameGate.propAnimiert(kiste))
+    fun `animated props are recognized by type and state`() {
+        // A stove animates only when it is on
+        val stove = Prop("p1", PropType.OFEN, 1, 1, "Ofen")
+        assertFalse(FrameGate.propAnimated(stove))
+        stove.states["an"] = true
+        assertTrue(FrameGate.propAnimated(stove))
+
+        // Lamps glow by default unless explicitly off
+        val lamp = Prop("p2", PropType.LAMPE, 1, 2, "Lampe")
+        assertTrue(FrameGate.propAnimated(lamp))
+        lamp.states["an"] = false
+        assertFalse(FrameGate.propAnimated(lamp))
+
+        // Crystals always pulse, crates never
+        assertTrue(FrameGate.propAnimated(Prop("p3", PropType.KRISTALL, 1, 3, "Kristall")))
+        assertFalse(FrameGate.propAnimated(Prop("p4", PropType.KISTE, 1, 4, "Kiste")))
+    }
+
+    @Test
+    fun `item sparkle makes any prop animated`() {
+        val crate = Prop("p1", PropType.KISTE, 1, 1, "Kiste", itemId = "i1")
+        assertTrue(FrameGate.propAnimated(crate))
     }
 }

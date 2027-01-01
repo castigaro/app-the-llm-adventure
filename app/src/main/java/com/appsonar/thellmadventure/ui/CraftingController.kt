@@ -6,10 +6,10 @@ import com.appsonar.thellmadventure.databinding.ViewCraftingOverlayBinding
 import com.appsonar.thellmadventure.world.Item
 
 /**
- * Steuert das Minecraft-artige Crafting-Raster: drei Eingabe-Slots, ein
- * Ergebnis-Slot und darunter das Inventar zum Bestücken. Tippe einen Slot an,
- * dann einen Gegenstand aus dem Inventar; ein gefüllter Slot wird durch
- * erneutes Antippen geleert. „Verbinden" ist ab zwei belegten Slots aktiv.
+ * Controls the Minecraft-like crafting grid: three input slots, one
+ * result slot and below them the inventory for filling them. Tap a slot,
+ * then an item from the inventory; a filled slot is emptied by
+ * tapping it again. „Verbinden" is active once two slots are occupied.
  */
 class CraftingController(
     private val binding: ViewCraftingOverlayBinding,
@@ -35,7 +35,7 @@ class CraftingController(
             onCombine(slots.filterNotNull().map { it.id })
         }
         binding.craftCancel.setOnClickListener { close() }
-        // Tipp neben das Panel schließt die Werkbank.
+        // A tap beside the panel closes the workbench.
         binding.craftRoot.setOnClickListener { close() }
     }
 
@@ -50,7 +50,7 @@ class CraftingController(
     }
 
     fun refreshInventory() {
-        // Bereits in Slots liegende Gegenstände nicht doppelt anbieten.
+        // Do not offer items that already lie in slots a second time.
         val used = slots.filterNotNull().map { it.id }.toSet()
         invAdapter.submit(inventory().filter { it.id !in used }, selectedId = null)
     }
@@ -65,8 +65,8 @@ class CraftingController(
     }
 
     /**
-     * Zeigt das Urteil der letzten Kombination im Overlay an — die
-     * Kommentarzeile läge hinter dem vollflächigen Overlay und wäre unsichtbar.
+     * Shows the verdict on the last combination in the overlay – the
+     * comment line would lie behind the full-screen overlay and be invisible.
      */
     fun showResult(text: String) {
         binding.craftFeedback.text = text
@@ -75,7 +75,7 @@ class CraftingController(
 
     private fun onSlotTap(index: Int) {
         if (slots[index] != null) {
-            // Gefüllten Slot leeren
+            // Empty the filled slot
             slots[index] = null
             selectedSlot = index
         } else {
@@ -87,7 +87,7 @@ class CraftingController(
     }
 
     private fun placeInSlot(item: Item) {
-        // In den ausgewählten (oder ersten freien) Slot legen.
+        // Place it in the selected (or first free) slot.
         val target = if (slots[selectedSlot] == null) selectedSlot
         else slots.indexOfFirst { it == null }
         if (target < 0) return
@@ -106,7 +106,7 @@ class CraftingController(
         renderSlotNames()
     }
 
-    /** Schreibt die eingelegten Gegenstände aus („Handspiegel + Feuerstein + …"). */
+    /** Writes out the inserted items („Handspiegel + Feuerstein + …"). */
     private fun renderSlotNames() {
         val text = slotNamesText(slots.toList())
         if (text == null) {
@@ -123,15 +123,15 @@ class CraftingController(
 
     companion object {
         /**
-         * Baut die Namenszeile der Slots: belegte mit „ + " verbunden, ein
-         * angehängtes „ + …" solange noch ein Slot frei ist; null bei leerer Bank.
+         * Builds the name line of the slots: occupied ones joined with „ + ", an
+         * appended „ + …" while a slot is still free; null for an empty bench.
          */
         fun slotNamesText(slots: List<Item?>): String? {
             val filled = slots.filterNotNull()
             if (filled.isEmpty()) return null
-            val namen = filled.joinToString(" + ") { it.name }
-            val offen = if (slots.any { it == null }) " + …" else ""
-            return namen + offen
+            val names = filled.joinToString(" + ") { it.name }
+            val ellipsis = if (slots.any { it == null }) " + …" else ""
+            return names + ellipsis
         }
     }
 }

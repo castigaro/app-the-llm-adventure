@@ -8,18 +8,18 @@ import java.io.File
 import java.util.UUID
 
 /**
- * „Als neue Geschichte sichern": Ein Schnappschuss der aktuell manifestierten
- * Welt wird zu einer neuen, wiederspielbaren Startvorlage. Die Vorlage behält
- * die Fakten (das Gedächtnis der Welt) und den bisherigen Aufbau, verwirft
- * aber Gesprächsverläufe und Spielzeit — beim Start aus einer Vorlage
- * überspringt das Spiel die Intake-Fragen und Story-Synthese; unentdeckte
- * Türen generieren weiterhin frisch, sodass sich Wiederholungen unterscheiden.
+ * „Als neue Geschichte sichern": a snapshot of the currently manifested
+ * world becomes a new, replayable starting template. The template keeps the
+ * facts (the world's memory) and the layout so far, but discards dialogue
+ * histories and play time – when starting from a template the game skips
+ * the intake questions and story synthesis; undiscovered doors still
+ * generate freshly, so that replays differ.
  *
- * Vorlagen sind klein und listenförmig — hier genügt EINE Datei.
+ * Templates are small and list-shaped – ONE file is enough here.
  */
 object StoryTemplates {
 
-    /** Eine gespeicherte Vorlage: Name, Zeitstempel und der bereinigte Spielstand. */
+    /** A stored template: name, timestamp and the cleaned save. */
     class Template(
         val id: String,
         val name: String,
@@ -88,7 +88,7 @@ object StoryTemplates {
         persist(context)
     }
 
-    /** Erzeugt aus dem laufenden Spielstand eine bereinigte Vorlage. */
+    /** Creates a cleaned template from the running save. */
     fun saveFrom(context: Context, save: GameSave, name: String): Template {
         val snapshot = cleanSnapshot(save)
         val template = Template(UUID.randomUUID().toString(), name, System.currentTimeMillis(), snapshot)
@@ -97,7 +97,7 @@ object StoryTemplates {
         return template
     }
 
-    /** Startet eine neue Partie aus einer Vorlage (frische Id, frische Spielzeit). */
+    /** Starts a new game from a template (fresh id, fresh play time). */
     fun newSaveFrom(template: Template, name: String): GameSave {
         val base = GameSave.fromJson(template.snapshot)
         return GameSave(
@@ -116,8 +116,8 @@ object StoryTemplates {
     }
 
     /**
-     * Tiefe Kopie über JSON, dann bereinigt: Gesprächsverläufe raus,
-     * Spielzeit auf 0, nicht beendet, Spieler auf eine begehbare Startkachel.
+     * Deep copy via JSON, then cleaned: dialogue histories removed, play time
+     * set to 0, not finished, player on a walkable start tile.
      */
     private fun cleanSnapshot(save: GameSave): JSONObject {
         val copy = GameSave.fromJson(save.toJson())

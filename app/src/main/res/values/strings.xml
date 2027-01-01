@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">The LLM Adventure</string>
 
-    <!-- Hauptbildschirm -->
+    <!-- Main screen -->
     <string name="main_subtitle">Ein Spiel, das sich beim Spielen erschafft.\nKI und Mensch bauen die Welt gemeinsam.</string>
     <string name="main_continue">Weiterspielen</string>
     <string name="main_new_game">Neues Spiel</string>
@@ -14,16 +14,16 @@
     <string name="cancel">Abbrechen</string>
     <string name="ok">OK</string>
 
-    <!-- App-Menü -->
+    <!-- App menu -->
     <string name="menu_app_settings">App-Einstellungen</string>
     <string name="menu_update">Nach Update suchen</string>
     <string name="menu_help">Hilfe</string>
 
-    <!-- App-Einstellungen -->
+    <!-- App settings -->
     <string name="app_settings_title">App-Einstellungen</string>
     <string name="app_settings_intro">Dieses Spiel erschafft seine Welt mit einem KI-Modell. Hinterlege hier deinen Anthropic- oder OpenAI-API-Key.</string>
 
-    <!-- Einrichtung (kein Key) -->
+    <!-- Setup (no key) -->
     <string name="setup_title">Erst einrichten</string>
     <string name="setup_intro">The LLM Adventure erfindet Räume, Figuren und Rätsel während du spielst — dafür braucht es einen API-Key. Es gibt bewusst keinen Offline-Modus: Die KI IST das Spiel.</string>
     <string name="setup_step1">1. Hol dir einen API-Key</string>
@@ -32,7 +32,7 @@
     <string name="setup_step2">2. Key hinterlegen</string>
     <string name="setup_open_settings">App-Einstellungen öffnen</string>
 
-    <!-- Hilfe -->
+    <!-- Help -->
     <string name="help_what_title">Worum geht es?</string>
     <string name="help_what">Du erkundest eine Welt, die es vorher nicht gab. Jede Tür ins Ungewisse öffnet einen Raum, den die KI im Moment des Durchschreitens erfindet — und der dann bleibt. Aufgaben, Figuren und Gegenstände entstehen beim Spielen. Jede Partie ist anders.</string>
     <string name="help_controls_title">Steuerung</string>
@@ -40,11 +40,11 @@
     <string name="help_key_title">Warum ein API-Key?</string>
     <string name="help_key">Das Spiel läuft lokal auf deinem Gerät und spricht direkt mit dem KI-Anbieter deiner Wahl. Der Key bleibt auf dem Gerät. Kosten entstehen nur für die tatsächlich erzeugten Inhalte und werden in den App-Einstellungen mitgezählt.</string>
 
-    <!-- Hintergrund-Dienst während langer KI-Anfragen -->
-    <string name="ki_dienst_kanal">Weben im Hintergrund</string>
-    <string name="ki_dienst_text">Die KI webt an deiner Welt …</string>
+    <!-- Background service during long AI requests -->
+    <string name="ai_service_channel">Weben im Hintergrund</string>
+    <string name="ai_service_text">Die KI webt an deiner Welt …</string>
 
-    <!-- Neues Spiel / Intake -->
+    <!-- New game / intake -->
     <string name="newgame_title">Neue Welt</string>
     <string name="newgame_pick_title">Wo beginnt deine Geschichte?</string>
     <string name="newgame_weaving">Die Geschichte wird gewebt …</string>
@@ -56,7 +56,7 @@
     <string name="newgame_your_stories">Deine gesicherten Geschichten</string>
     <string name="newgame_template_option">📖 %1$s</string>
 
-    <!-- Spielstände -->
+    <!-- Save games -->
     <string name="save_default_name">Neue Welt</string>
     <string name="save_clone_name">Sicherung %1$s</string>
     <string name="save_details">%1$s · %2$d Orte entdeckt</string>
@@ -64,7 +64,7 @@
     <string name="save_old_format_title">Spielstand aus früherer Version</string>
     <string name="save_old_format_message">„%1$s" stammt aus der Zeit vor der Außenkarte und kann nicht mehr geladen werden. Du kannst ihn löschen oder behalten.</string>
 
-    <!-- Spielbildschirm -->
+    <!-- Game screen -->
     <string name="game_menu">Menü</string>
     <string name="game_menu_title">Spielmenü</string>
     <string name="game_recenter">⌖ Zentrieren</string>
@@ -81,7 +81,7 @@
     <string name="menu_fullscreen_on">Vollbild einschalten</string>
     <string name="menu_fullscreen_off">Vollbild ausschalten</string>
 
-    <!-- Spielfläche -->
+    <!-- Playing field -->
     <string name="walk_blocked">Da kommst du nicht hin.</string>
     <string name="door_locked">Diese Tür ist verschlossen.</string>
     <string name="door_undiscovered">Hinter „%1$s" liegt unentdecktes Gebiet — die Welt dahinter entsteht erst, wenn du hindurchgehst.</string>
@@ -104,7 +104,7 @@
     <string name="state_on">an</string>
     <string name="state_broken">kaputt</string>
 
-    <!-- Inventar -->
+    <!-- Inventory -->
     <string name="inventory_expand">▲ Inventar</string>
     <string name="inventory_collapse">▼ Inventar</string>
     <string name="inventory_items">Gegenstände</string>
@@ -116,7 +116,7 @@
     <string name="dialog_leave">Gespräch beenden</string>
     <string name="dialog_busy">%1$s winkt ab: „Später, ich habe zu tun."</string>
 
-    <!-- Interaktion -->
+    <!-- Interaction -->
     <string name="use_nothing_happens">Nichts passiert. Noch nicht.</string>
     <string name="use_needs_target">%1$s ausgewählt — tippe eine Requisite an.</string>
 
@@ -128,7 +128,7 @@
     <string name="craft_slipped">Die Teile rutschen dir aus den Händen — versuch es gleich noch mal.</string>
     <string name="craft_success">%1$s</string>
 
-    <!-- Spiel-Einstellungen -->
+    <!-- Game settings -->
     <string name="game_settings">Spiel-Einstellungen</string>
     <string name="game_settings_title">Spiel-Einstellungen</string>
     <string name="settings_music">Hintergrundmusik</string>
@@ -140,7 +140,7 @@
     <string name="settings_tts">Vorlesen (Sprachausgabe)</string>
     <string name="settings_fullscreen">Vollbild-Standard</string>
 
-    <!-- Ende -->
+    <!-- Ending -->
     <string name="ending_title">Das geheime Ziel ist erreicht!</string>
     <string name="ending_message">„%1$s" findet ihr Ende.\n\nDein Ziel war: %2$s\n\nEntdeckte Räume: %3$d\nSpielzeit: %4$d Min.\n\nDie Welt bleibt dir offen — du kannst sie weiter erkunden.</string>
     <string name="ending_continue">Weiterspielen</string>

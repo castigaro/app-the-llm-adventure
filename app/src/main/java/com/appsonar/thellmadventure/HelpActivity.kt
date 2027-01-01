@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import com.appsonar.thellmadventure.databinding.ActivityHelpBinding
 
-/** Kurze, statische Hilfe zum Spiel. */
+/** Short, static help for the game. */
 class HelpActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {

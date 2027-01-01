@@ -10,7 +10,7 @@ class CraftingControllerTest {
     private fun item(name: String) = Item("i-$name", name)
 
     @Test
-    fun `Namen werden mit Plus verbunden`() {
+    fun `names are joined with plus`() {
         val text = CraftingController.slotNamesText(
             listOf(item("Handspiegel"), item("Feuerstein"), item("Zunder")),
         )
@@ -18,7 +18,7 @@ class CraftingControllerTest {
     }
 
     @Test
-    fun `offener Slot ergaenzt Auslassungspunkte`() {
+    fun `an open slot appends an ellipsis`() {
         val text = CraftingController.slotNamesText(
             listOf(item("Handspiegel"), item("Feuerstein"), null),
         )
@@ -26,7 +26,7 @@ class CraftingControllerTest {
     }
 
     @Test
-    fun `leere Bank ergibt null`() {
+    fun `an empty bench yields null`() {
         assertNull(CraftingController.slotNamesText(listOf(null, null, null)))
     }
 }

@@ -11,8 +11,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 
 /**
- * Key-Gate: Dieses Spiel lebt von der KI-Generierung — ohne hinterlegten
- * API-Key muss jeder Spielstart zum Einrichtungsbildschirm führen.
+ * Key gate: this game depends on AI generation – without a stored API key
+ * every game start must lead to the setup screen.
  */
 @RunWith(RobolectricTestRunner::class)
 class SetupGateTest {
@@ -24,13 +24,13 @@ class SetupGateTest {
     }
 
     @Test
-    fun `ohne konfigurierten Provider fuehrt Neues Spiel zur Einrichtung`() {
+    fun `without a configured provider New Game leads to setup`() {
         val next = tapNewGame()
         assertEquals(SetupActivity::class.java.name, next?.component?.className)
     }
 
     @Test
-    fun `mit konfiguriertem Provider startet die Story-Auswahl`() {
+    fun `with a configured provider the story selection starts`() {
         ProviderSettings.save(
             ApplicationProvider.getApplicationContext(),
             primaryProvider = ProviderSettings.PROVIDER_ANTHROPIC,

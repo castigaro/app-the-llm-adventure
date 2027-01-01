@@ -8,25 +8,24 @@ import com.appsonar.thellmadventure.world.Recipe
 import org.json.JSONObject
 
 /**
- * Crafting-Schiedsrichter: 2–3 Gegenstände → 1 neuer. Eine Kombination wird
- * EINMAL von der KI beurteilt; das Ergebnis (neuer Gegenstand oder
- * „unmöglich") wird als Rezept-Fakt gecacht und ist danach fix — ein
- * Cache-Treffer läuft ganz ohne API-Aufruf. Erst bei Erfolg werden die
- * Zutaten verbraucht.
+ * Crafting referee: 2–3 items → 1 new one. The AI judges a combination
+ * ONCE; the result (new item or "impossible") is cached as a recipe fact
+ * and stays fixed from then on – a cache hit runs without any API call.
+ * The ingredients are consumed only on success.
  */
 object CraftApi {
 
     class Result(
-        val erfolg: Boolean,
+        val success: Boolean,
         val text: String,
-        /** Der gecraftete Gegenstand (nur bei Erfolg), bereits im Inventar. */
-        val neuesItem: Item?,
+        /** The crafted item (only on success), already in the inventory. */
+        val newItem: Item?,
     )
 
     /**
-     * Verbindet die Gegenstände mit den [inputIds] (2–3, aus dem Inventar).
-     * Cache-Treffer liefert sofort; sonst ein KI-Aufruf. Bei Erfolg werden
-     * die Zutaten verbraucht und der neue Gegenstand ins Inventar gelegt.
+     * Combines the items with the [inputIds] (2–3, from the inventory).
+     * A cache hit returns immediately; otherwise one AI call. On success the
+     * ingredients are consumed and the new item is put into the inventory.
      */
     fun craft(context: Context, save: GameSave, inputIds: List<String>): Result {
         val world = save.world
@@ -36,7 +35,7 @@ object CraftApi {
             return Result(false, "Dafür brauchst du mindestens zwei Gegenstände.", null)
         }
 
-        // Cache-Treffer?
+        // Cache hit?
         world.recipeFor(inputs.map { it.id })?.let { recipe ->
             return replay(save, recipe, inputs)
         }
@@ -55,55 +54,55 @@ object CraftApi {
             appendLine("- item: der neue Gegenstand (name, beschreibung, icon aus dem Katalog).")
             append("- Im Zweifel ergebnis=unmoeglich mit einem kurzen, atmosphärischen text.")
         }
-        val zutaten = inputs.joinToString(", ") { "${it.name} (${it.id})" }
-        val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, "Der Spieler verbindet: $zutaten."))
+        val ingredients = inputs.joinToString(", ") { "${it.name} (${it.id})" }
+        val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, "Der Spieler verbindet: $ingredients."))
         val raw = LlmClient.chat(context, system, turns, maxTokens = 1024, schema = Schemas.craft())
         val json = LlmClient.extractJson(raw)
 
-        val erfolg = json.optString("ergebnis").equals("neu", ignoreCase = true)
+        val success = json.optString("ergebnis").equals("neu", ignoreCase = true)
         val text = json.optString("text").ifBlank {
-            if (erfolg) "Die Teile fügen sich zusammen." else "Das passt nicht zusammen."
+            if (success) "Die Teile fügen sich zusammen." else "Das passt nicht zusammen."
         }.take(200)
 
-        if (!erfolg) {
-            // „unmöglich" als fixer Fakt cachen — künftig ohne API-Aufruf.
+        if (!success) {
+            // Cache "impossible" as a fixed fact – from now on without an API call.
             world.recipes.add(Recipe(world.nextId("c"), inputs.map { it.id }.sorted(), null, text))
             world.addFact("Kombination ${inputs.joinToString("+") { it.id }} → unmöglich")
             return Result(false, text, null)
         }
 
-        val neu = json.optJSONObject("item")?.let { ContentValidator.buildItem(it, world) }
+        val created = json.optJSONObject("item")?.let { ContentValidator.buildItem(it, world) }
             ?: return Result(false, "Das passt nicht zusammen.", null)
-        world.addItem(neu)
-        world.recipes.add(Recipe(world.nextId("c"), inputs.map { it.id }.sorted(), neu.id, text))
+        world.addItem(created)
+        world.recipes.add(Recipe(world.nextId("c"), inputs.map { it.id }.sorted(), created.id, text))
 
-        applyCraft(save, inputs, neu)
-        return Result(true, text, neu)
+        applyCraft(save, inputs, created)
+        return Result(true, text, created)
     }
 
-    /** Wiederholte bekannte Kombination: kein API-Aufruf. */
+    /** Repeated known combination: no API call. */
     private fun replay(save: GameSave, recipe: Recipe, inputs: List<Item>): Result {
         if (recipe.outputItemId == null) {
             return Result(false, recipe.text.ifBlank { "Das passt nicht zusammen." }, null)
         }
-        // Für ein bekanntes Rezept einen frischen Ergebnis-Gegenstand erzeugen.
-        val vorlage = save.world.items[recipe.outputItemId]
+        // Create a fresh result item for a known recipe.
+        val template = save.world.items[recipe.outputItemId]
             ?: return Result(false, "Das passt nicht zusammen.", null)
-        val neu = Item(
+        val created = Item(
             id = save.world.nextId("i"),
-            name = vorlage.name,
-            beschreibung = vorlage.beschreibung,
-            icon = vorlage.icon,
+            name = template.name,
+            description = template.description,
+            icon = template.icon,
         )
-        save.world.addItem(neu)
-        applyCraft(save, inputs, neu)
-        return Result(true, recipe.text.ifBlank { "Vertraute Teile, vertrautes Ergebnis." }, neu)
+        save.world.addItem(created)
+        applyCraft(save, inputs, created)
+        return Result(true, recipe.text.ifBlank { "Vertraute Teile, vertrautes Ergebnis." }, created)
     }
 
-    /** Zutaten verbrauchen, Ergebnis ins Inventar, Fakt schreiben. */
-    private fun applyCraft(save: GameSave, inputs: List<Item>, ergebnis: Item) {
+    /** Consume the ingredients, put the result into the inventory, write a fact. */
+    private fun applyCraft(save: GameSave, inputs: List<Item>, result: Item) {
         inputs.forEach { it.holder = Item.HOLDER_CONSUMED }
-        ergebnis.holder = Item.HOLDER_INVENTORY
-        save.world.addFact("${ergebnis.id} gecraftet aus ${inputs.joinToString("+") { it.id }}")
+        result.holder = Item.HOLDER_INVENTORY
+        save.world.addFact("${result.id} gecraftet aus ${inputs.joinToString("+") { it.id }}")
     }
 }

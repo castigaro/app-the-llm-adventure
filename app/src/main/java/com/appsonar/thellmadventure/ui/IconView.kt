@@ -8,7 +8,7 @@ import com.appsonar.thellmadventure.render.IconPainter
 import com.appsonar.thellmadventure.world.IconSpec
 import kotlin.math.min
 
-/** Kleine View, die ein prozedurales [IconSpec]-Icon malt. */
+/** Small view that paints a procedural [IconSpec] icon. */
 class IconView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
 ) : View(context, attrs) {
@@ -19,21 +19,21 @@ class IconView @JvmOverloads constructor(
             invalidate()
         }
 
-    /** Name des Gegenstands — der Painter leitet daraus Alt-Icons ab. */
+    /** Name of the item – the painter derives legacy icons from it. */
     var itemName: String = ""
         set(value) {
             field = value
             invalidate()
         }
 
-    /** Goldener Auswahlrahmen (aktiver „Benutze mit …"-Gegenstand). */
+    /** Golden selection frame (active "use with …" item). */
     var highlight: Boolean = false
         set(value) {
             field = value
             invalidate()
         }
 
-    /** Setzt Icon und Namen in einem Zug (eine Invalidierung genügt). */
+    /** Sets icon and name in one go (a single invalidation is enough). */
     fun bind(spec: IconSpec?, name: String) {
         itemName = name
         this.spec = spec
