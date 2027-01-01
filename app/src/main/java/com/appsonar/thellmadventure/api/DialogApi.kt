@@ -140,12 +140,13 @@ object DialogApi {
         // Content channel: a new item only if allowed AND "erhalte:NEU" was reported.
         var newItemId: String? = null
         if (mayCreate && reported.any { it.trim() == "erhalte:NEU" }) {
-            // A gift neither repeats a name nor passes for an item of the plot.
+            // A gift never passes for an item of the plot; a repeated name gets a numeral.
             val reserved = PlotPlacer.tags(save, emptyList())
             json.optJSONObject("neues_item")?.let { itemJson ->
                 ContentValidator.buildItem(itemJson, save.world)
-                    ?.takeIf { ContentValidator.nameFree(save.world.items.values.map { it.name }, it.name, reserved) }
+                    ?.takeIf { !reserved.isReserved(it.name) }
                     ?.let { item ->
+                        item.name = ContentValidator.distinctName(save.world.items.values.map { it.name }, item.name, 40)
                         item.holder = Item.holderNpc(npc.id) // moved into the inventory by erhalte→GiveItemToPlayer
                         save.world.addItem(item)
                         newItemId = item.id

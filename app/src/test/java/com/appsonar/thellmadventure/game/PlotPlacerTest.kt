@@ -58,9 +58,42 @@ class PlotPlacerTest {
         assertEquals(Slot.ITEM, placements.first().slot)
         assertTrue(placements.first().forced)
         assertTrue(placements.size <= PlotPlacer.MAX_PER_PLACE)
-        // The way to the finale is asked for, but not forced while many places are left.
+        // Later stages are asked for unforced; the goal's door and fire wait for the last stage.
+        assertEquals(listOf("G2", "F1", "G3"), placements.map { it.planId })
         assertTrue(placements.drop(1).none { it.forced })
-        assertTrue(placements.any { it.planId == "L1" && it.slot == Slot.ENTRANCE_LOCK })
+    }
+
+    @Test
+    fun `a minimal plot cannot collapse into the first place`() {
+        val world = WorldState()
+        world.addRoom(Room(world.nextId("r"), "Start", 8, 6))
+        val goal = Item(world.nextId("i"), "Kernschlüssel", holder = Item.HOLDER_HIDDEN).also(world::addItem)
+        val plot = MinimalPlot.build("Kernschlüssel").also { it.bindings["G1"] = goal.id }
+        world.plot = plot
+        val save = GameSave(name = "T", world = world)
+
+        val first = PlotPlacer.nextBindings(save, PlotPlacer.PlaceKind.ROOM).map { it.planId }
+        assertEquals(listOf("G2"), first)
+
+        // At the last stage the note and the key are found; now the lock with the goal is forced.
+        listOf("G2", "G3").forEach { id ->
+            plot.bindings[id] = Item(world.nextId("i"), id, holder = Item.HOLDER_INVENTORY).also(world::addItem).id
+        }
+        plot.progress.stageIndex = 2
+        val last = PlotPlacer.nextBindings(save, PlotPlacer.PlaceKind.ROOM)
+        assertTrue(last.single { it.planId == "L1" }.forced)
+        assertTrue(last.none { it.planId == "G3" || it.planId == "G1" })
+    }
+
+    @Test
+    fun `once all stages are done the way to the finale is forced`() {
+        val scene = scene()
+        scene.save.world.plot!!.progress.stageIndex = 4
+
+        val placements = PlotPlacer.nextBindings(scene.save, PlotPlacer.PlaceKind.ROOM)
+
+        assertTrue(placements.single { it.planId == "L1" }.forced)
+        assertTrue(placements.single { it.planId == "X1" }.forced)
     }
 
     @Test

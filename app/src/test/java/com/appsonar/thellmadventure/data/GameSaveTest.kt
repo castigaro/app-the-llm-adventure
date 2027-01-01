@@ -61,7 +61,7 @@ class GameSaveTest {
         assertEquals(originalRoom.doors.size, room.doors.size)
         assertEquals(Palette.ROST, room.palette)
         // States and item references are kept (the chest is outdoors)
-        val chest = parcel.props.first { it.states["verschlossen"] == true }
+        val chest = parcel.props.first { it.states["offen"] == true }
         assertNotNull(chest.itemId)
     }
 
@@ -87,7 +87,7 @@ class GameSaveTest {
 
     @Test
     fun `saves from before the plot are the old format`() {
-        assertEquals(3, GameSave.VERSION)
+        assertEquals(4, GameSave.VERSION)
         val json = DemoWorld.newSave("Vor dem Faden").toJson().put("version", 2)
 
         val loaded = GameSave.fromJson(json)

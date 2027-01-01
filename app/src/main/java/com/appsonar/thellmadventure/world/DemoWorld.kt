@@ -130,7 +130,7 @@ object DemoWorld {
         )
 
         // Props outdoors (global tiles!)
-        val chest = Prop(world.nextId("p"), PropType.TRUHE, 6, 2, "Vergrabene Truhe", colorSlot = 6, states = mutableMapOf("verschlossen" to true), itemId = i1.id)
+        val chest = Prop(world.nextId("p"), PropType.TRUHE, 6, 2, "Vergrabene Truhe", colorSlot = 6, states = mutableMapOf("offen" to true), itemId = i1.id)
         g1.props.addAll(
             listOf(
                 chest,

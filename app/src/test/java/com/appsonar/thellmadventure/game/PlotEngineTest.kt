@@ -342,6 +342,25 @@ class PlotEngineTest {
     }
 
     @Test
+    fun `tapping a lock tries the active item or shows the hint`() {
+        val scene = scene()
+        val save = scene.save
+        val room = save.world.rooms.values.first()
+        val chest = Prop(save.world.nextId("p"), PropType.TRUHE, 7, 4, "Alte Truhe", states = mutableMapOf("verschlossen" to true))
+        room.props.add(chest)
+        save.plot().bindings["L1"] = chest.id
+        val key = keyFor(scene)
+
+        assertEquals(PlotEngine.LockTap.ShowHint, PlotEngine.tapLock(save, null, chest.id))
+        // An item that is not carried is no active item.
+        assertEquals(PlotEngine.LockTap.ShowHint, PlotEngine.tapLock(save, scene.lantern.id, chest.id))
+        GameEngine.apply(save, listOf(Effect.TakeItem(scene.oil.id)))
+        val shut = PlotEngine.tapLock(save, scene.oil.id, chest.id) as PlotEngine.LockTap.StaysShut
+        assertEquals("Lampenöl", shut.itemName)
+        assertEquals(PlotEngine.LockTap.Opened, PlotEngine.tapLock(save, key.id, chest.id))
+    }
+
+    @Test
     fun `a thing without a plot lock is no lock`() {
         val scene = scene()
         assertEquals(PlotEngine.LockUse.NOT_A_LOCK, PlotEngine.useOnLock(scene.save, scene.lantern.id, "p999"))

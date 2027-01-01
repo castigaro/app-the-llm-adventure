@@ -103,7 +103,7 @@ class ContentValidatorPlotTest {
     }
 
     @Test
-    fun `fillers may neither repeat a world name nor take a plot name`() {
+    fun `fillers never take a plot name and get a numeral for a used name`() {
         val world = WorldState()
         world.addItem(Item(world.nextId("i"), "Kerze"))
         world.addNpc(Npc(world.nextId("n"), "Jorin", "r0", 1, 1))
@@ -120,13 +120,13 @@ class ContentValidatorPlotTest {
 
         val room = ContentValidator.buildRoom(json, world, tags = tags)
 
-        assertNull(room.props.single { it.name == "Kiste A" }.itemId)
+        assertEquals("Kerze II", world.items[room.props.single { it.name == "Kiste A" }.itemId]!!.name)
         assertNull(room.props.single { it.name == "Kiste B" }.itemId)
         // The requested plot item keeps its plan name.
         val oil = world.items[room.props.single { it.name == "Kiste C" }.itemId]!!
         assertEquals("Lampenöl", oil.name)
         assertEquals(oil.id, tags.placed["G3"])
-        assertTrue(room.npcIds.isEmpty())
+        assertEquals(listOf("Jorin II"), room.npcIds.map { world.npcs[it]!!.name })
         assertEquals(1, world.items.values.count { it.name == "Kerze" })
     }
 

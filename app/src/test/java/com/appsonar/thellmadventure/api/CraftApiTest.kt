@@ -102,6 +102,28 @@ class CraftApiTest {
     }
 
     @Test
+    fun `the workbench never makes the goal or another plot item`() {
+        val save = saveWithTwoItems()
+        save.world.plot = com.appsonar.thellmadventure.world.PlotFixtures.plot()
+        val ids = save.world.inventory().map { it.id }
+        server.enqueue(anthropic(JSONObject().apply {
+            put("ergebnis", "neu")
+            put("text", "Ein Stein, der leuchtet.")
+            put("item", JSONObject().put("name", "Leuchtstein").put("beschreibung", "Glimmt.")
+                .put("icon", JSONObject().put("motiv", "kristall").put("material", "kristall").put("farbe", 3).put("leuchtet", true).put("abgenutzt", false)))
+        }.toString()))
+
+        val res = CraftApi.craft(context, save, ids)
+
+        assertFalse(res.success)
+        assertTrue(save.world.items.values.none { it.name == "Leuchtstein" })
+        ids.forEach { assertEquals(Item.HOLDER_INVENTORY, save.world.items[it]!!.holder) }
+        // Judged once: the combination stays impossible without another call.
+        assertFalse(CraftApi.craft(context, save, ids).success)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun `impossible combination is cached and not asked again the second time`() {
         val save = saveWithTwoItems()
         val ids = save.world.inventory().map { it.id }

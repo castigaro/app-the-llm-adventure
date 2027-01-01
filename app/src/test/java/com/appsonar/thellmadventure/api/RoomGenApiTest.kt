@@ -170,7 +170,11 @@ class RoomGenApiTest {
         val save = saveWithOrigin()
         val world = save.world
         val goal = hiddenGoal(save)
-        world.plot = PlotFixtures.plot().also { it.bindings["G1"] = goal.id }
+        // The last stage is open: now the goal's door and the fire are asked for.
+        world.plot = PlotFixtures.plot().also {
+            it.bindings["G1"] = goal.id
+            it.progress.stageIndex = 3
+        }
         server.enqueue(anthropic(JSONObject().apply {
             put("raum", JSONObject().apply {
                 put("name", "Fischerstube"); put("breite", 8); put("hoehe", 6); put("palette", "holz"); put("planId", "")
@@ -197,11 +201,10 @@ class RoomGenApiTest {
         val room = RoomGenApi.generate(context, save, origin, origin.doors.first())
 
         val prompt = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages").getJSONObject(0).getString("content")
-        assertTrue(prompt, "PLATZIERE HIER" in prompt && "G2 „Leere Laterne“" in prompt && "L1 „Tür des Leuchtturms“" in prompt)
+        assertTrue(prompt, "PLATZIERE HIER" in prompt && "L1 „Tür des Leuchtturms“" in prompt && "X1 „Leuchtfeuer“" in prompt)
         val plot = world.plot!!
-        val lantern = world.items[plot.bindings["G2"]]!!
-        assertEquals("Leere Laterne", lantern.name)
-        assertTrue(room.props.any { it.itemId == lantern.id })
+        // Not requested here: the lantern in the chest is a plain filler.
+        assertTrue(plot.bindings["G2"] == null)
         val door = room.doors.single { it.wall == Wall.N }
         assertTrue(door.locked)
         assertEquals("Tür des Leuchtturms", door.label)

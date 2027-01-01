@@ -69,8 +69,11 @@ object PlotPlacer {
     /**
      * The placements for the next [kind] of place; [behind] is the world id
      * of the door or building that leads there. The current stage and the
-     * content behind an opened lock are forced; the way to the finale is
-     * forced once few places are left before the place limit.
+     * content behind an opened lock are forced. The goal's chain (the goal
+     * and what gates it) is offered only while the last stage is open, once
+     * all stages are done, or when few places are left before the limit –
+     * otherwise a key, its door and the goal could all land in the first
+     * place and end the game there.
      */
     fun nextBindings(save: GameSave, kind: PlaceKind, behind: String? = null): List<Placement> {
         val plot = save.world.plot ?: return emptyList()
@@ -90,15 +93,24 @@ object PlotPlacer {
         val stage = plot.currentStage()
         val current = needs(world, plot, stage?.let { stageRoots(plot, it) }.orEmpty())
         val finale = needs(world, plot, listOfNotNull(plot.finale.goalId, plot.finale.targetId))
-        val later = needs(world, plot, plot.stages.drop(plot.progress.stageIndex + 1).flatMap { stageRoots(plot, it) })
-        // A revealed place should soon exist, even if no stage walks through it.
-        val revealed = needs(world, plot, plot.progress.revealed.toList())
-        val secrets = needs(world, plot, plot.secrets.map { it.lockId })
         val placesLeft = Limits.MAX_PLACES - 2 - world.placeCount()
-        val finaleForced = placesLeft <= finale.size
+        val finaleForced = stage == null || placesLeft <= finale.size
+        val finaleOpen = finaleForced || plot.progress.stageIndex >= plot.stages.size - 1
+        val chain = finale.toSet()
+        val later = needs(world, plot, plot.stages.drop(plot.progress.stageIndex + 1).flatMap { stageRoots(plot, it) }) - chain
+        // A revealed place should soon exist, even if no stage walks through it.
+        val revealed = needs(world, plot, plot.progress.revealed.toList()) - chain
+        val secrets = needs(world, plot, plot.secrets.map { it.lockId }) - chain
 
         val chosen = mutableListOf<Placement>()
-        listOf(current to true, revealed to false, finale to finaleForced, later to false, secrets to false).forEach { (ids, forced) ->
+        val lists = listOf(
+            current to true,
+            revealed to false,
+            (if (finaleOpen) finale else emptyList()) to finaleForced,
+            later to false,
+            secrets to false,
+        )
+        lists.forEach { (ids, forced) ->
             ids.forEach { id ->
                 if (chosen.size >= MAX_PER_PLACE) return@forEach
                 if ((content + chosen).any { it.planId == id }) return@forEach
@@ -120,6 +132,60 @@ object PlotPlacer {
             .map { PlotNames.normalize(it.name) }
             .toSet()
         return PlanTags(placements, reserved)
+    }
+
+    /**
+     * The start area is built before the plot exists and often already shows
+     * its figures, objects or items by name: those that are free become the
+     * plot element they look like. A namesake of the goal or of a gated item
+     * (behind a lock, a reward, a recipe result) gets a numeral instead, so
+     * it passes for nothing.
+     */
+    fun bindStartArea(save: GameSave, parcel: Parcel) {
+        val plot = save.world.plot ?: return
+        val world = save.world
+        fun same(a: String, b: String) = PlotNames.normalize(a) == PlotNames.normalize(b)
+        fun free(worldId: String) = worldId !in plot.bindings.values
+        val gated = buildSet {
+            add(plot.finale.goalId)
+            plot.locks.forEach { addAll(it.content) }
+            plot.stages.forEach { stage -> stage.rewards.filter { it !is Reward.OpenLock }.forEach { add(it.targetId) } }
+            plot.recipes.forEach { add(it.outputId) }
+        }
+        val looseItems = parcel.props.mapNotNull { prop -> prop.itemId?.let { world.items[it] } } + world.inventory()
+        plot.elements.forEach { element ->
+            val unbound = element.id !in plot.bindings
+            when (element.kind) {
+                ElementKind.CHARACTER -> if (unbound) {
+                    world.npcs.values.firstOrNull { it.roomId == parcel.id && same(it.name, element.name) && free(it.id) }
+                        ?.let { plot.bindings[element.id] = it.id }
+                }
+                ElementKind.OBJECT -> if (unbound) {
+                    parcel.props.firstOrNull { same(it.name, element.name) && free(it.id) }?.let { plot.bindings[element.id] = it.id }
+                }
+                ElementKind.PLACE -> if (unbound && element.id !in gated && plot.locks.none { element.id in it.content } &&
+                    same(parcel.name, element.name) && free(parcel.id)
+                ) {
+                    plot.bindings[element.id] = parcel.id
+                }
+                ElementKind.ITEM -> looseItems.filter { same(it.name, element.name) && free(it.id) }.forEach { item ->
+                    if (unbound && element.id !in gated && plot.bindings[element.id] == null) {
+                        plot.bindings[element.id] = item.id
+                    } else {
+                        item.name = ContentValidator.distinctName(world.items.values.map { it.name }, item.name, 40)
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    /** true if crafting may not make an item of this name: a plot item that is no planned recipe result. */
+    fun reservedForCrafting(save: GameSave, name: String): Boolean {
+        val plot = save.world.plot ?: return false
+        val wanted = PlotNames.normalize(name)
+        val outputs = plot.recipes.map { it.outputId }.toSet()
+        return plot.elements.any { it.kind == ElementKind.ITEM && it.id !in outputs && PlotNames.normalize(it.name) == wanted }
     }
 
     /** The "PLATZIERE HIER" block of the place prompt; empty without placements. */

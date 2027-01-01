@@ -398,16 +398,17 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         rememberPlayerTile()
         val active = activeItemId?.let { save.world.items[it] }
 
-        // 1) "Use [item] with [prop]": a plot lock is the engine's business, anything else the AI's
-        if (active != null && active.holder == Item.HOLDER_INVENTORY) {
-            if (prop.states["verschlossen"] == true && PlotEngine.lockAt(save, prop.id) != null) {
-                tryLock(prop.id, getString(R.string.prop_locked, prop.name))
-            } else {
-                runMutation(prop, active)
-            }
+        // 1) A locked plot container is the engine's business, with or without an item.
+        if (prop.states["verschlossen"] == true && PlotEngine.lockAt(save, prop.id) != null) {
+            tryLock(prop.id, getString(R.string.prop_locked, prop.name))
             return
         }
-        // 2) Item lying in the open → pick it up (disappears from the room)
+        // 2) "Use [item] with [prop]" → AI referee
+        if (active != null && active.holder == Item.HOLDER_INVENTORY) {
+            runMutation(prop, active)
+            return
+        }
+        // 3) Item lying in the open → pick it up (disappears from the room)
         val itemId = prop.itemId
         if (itemId != null && prop.states["verschlossen"] != true) {
             val item = save.world.items[itemId]
@@ -419,7 +420,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             checkGoal()
             return
         }
-        // 3) Otherwise: use the prop without an item → AI referee
+        // 4) Otherwise: use the prop without an item → AI referee
         runMutation(prop, null)
     }
 
@@ -454,18 +455,23 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
      * engine tries it as the opener; otherwise only the [hint] is shown.
      */
     private fun tryLock(worldId: String, hint: String) {
-        val active = activeItemId?.let { save.world.items[it] }?.takeIf { it.holder == Item.HOLDER_INVENTORY }
-        val result = active?.let { PlotEngine.useOnLock(save, it.id, worldId) }
-        if (result == PlotEngine.LockUse.OPENED) {
-            Sfx.play(this, Sfx.DOOR)
-            activeItemId = null
-            refreshInventory()
-            autosave()
-            checkGoal()
-            return
+        when (val tap = PlotEngine.tapLock(save, activeItemId, worldId)) {
+            PlotEngine.LockTap.Opened -> {
+                Sfx.play(this, Sfx.DOOR)
+                activeItemId = null
+                refreshInventory()
+                autosave()
+                checkGoal()
+            }
+            is PlotEngine.LockTap.StaysShut -> {
+                Sfx.play(this, Sfx.LOCKED)
+                comment(getString(R.string.lock_stays_shut, tap.itemName))
+            }
+            PlotEngine.LockTap.ShowHint -> {
+                Sfx.play(this, Sfx.LOCKED)
+                comment(hint)
+            }
         }
-        Sfx.play(this, Sfx.LOCKED)
-        comment(if (result == PlotEngine.LockUse.STAYS_SHUT) getString(R.string.lock_stays_shut, active!!.name) else hint)
     }
 
     override fun onNpcReached(npc: Npc) {

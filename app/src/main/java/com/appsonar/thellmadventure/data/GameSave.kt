@@ -102,8 +102,11 @@ class GameSave(
     }
 
     companion object {
-        /** Current format. 1 = rooms only, 2 = outdoor map, 3 = plot ("roter Faden"). */
-        const val VERSION = 3
+        /**
+         * Current format. 1 = rooms only, 2 = outdoor map, 3 = plot ("roter
+         * Faden"), 4 = locks only as plot locks (AI locks of 3 can never open).
+         */
+        const val VERSION = 4
 
         /** roomId value when the player stands on the outdoor map. */
         const val PLACE_OUTDOORS = "draussen"

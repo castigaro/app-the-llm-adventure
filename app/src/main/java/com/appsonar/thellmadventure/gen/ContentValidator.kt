@@ -586,15 +586,16 @@ object ContentValidator {
         val planId = tags.claim((itemJson as? JSONObject)?.optString("planId"), item.name, Slot.ITEM, item.id)
         if (planId != null) {
             item.name = tags.placement(planId)?.name?.take(40) ?: item.name
-        } else if (!nameFree(world.items.values.map { it.name }, item.name, tags)) {
-            return
+        } else {
+            if (tags.isReserved(item.name)) return
+            item.name = distinctName(world.items.values.map { it.name }, item.name, 40)
         }
         item.holder = Item.holderProp(prop.id)
         prop.itemId = item.id
         world.addItem(item)
     }
 
-    /** The name of a new figure, or null if a filler would repeat a name or take a plot name. */
+    /** The name of a new figure, null if a filler would take a plot name; a repeated name gets a numeral. */
     private fun figureName(json: JSONObject, world: WorldState, tags: PlanTags): String? {
         val name = json.optString("name").ifBlank { "Fremde" }.take(30)
         val tag = json.optString("planId").trim().uppercase()
@@ -603,7 +604,8 @@ object ContentValidator {
                 (it.planId == tag || PlotNames.normalize(it.name) == PlotNames.normalize(name))
         }
         if (requested) return name
-        return name.takeIf { nameFree(world.npcs.values.map { it.name }, it, tags) }
+        if (tags.isReserved(name)) return null
+        return distinctName(world.npcs.values.map { it.name }, name, 30)
     }
 
     private fun buildNpc(
@@ -631,11 +633,13 @@ object ContentValidator {
         )
     }
 
-    /** A filler may neither repeat a name that [existing] already has nor take a reserved plot name. */
-    fun nameFree(existing: Collection<String>, name: String, tags: PlanTags): Boolean {
-        if (tags.isReserved(name)) return false
-        val wanted = PlotNames.normalize(name)
-        return existing.none { PlotNames.normalize(it) == wanted }
+    /** [name], or – if [existing] already has it – the name with the next free numeral ("Kerze II"). */
+    fun distinctName(existing: Collection<String>, name: String, maxLength: Int): String {
+        val taken = existing.map { PlotNames.normalize(it) }.toSet()
+        if (PlotNames.normalize(name) !in taken) return name
+        return NUMERALS.asSequence()
+            .map { "${name.take(maxLength - it.length - 1)} $it" }
+            .firstOrNull { PlotNames.normalize(it) !in taken } ?: name
     }
 
     /** The AI's character card, or a plain fallback if it is too short or only an id. */
@@ -646,6 +650,7 @@ object ContentValidator {
     }
 
     private const val LOCKED = "verschlossen"
+    private val NUMERALS = listOf("II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X") + (11..99).map { it.toString() }
     private const val MIN_CARD_LENGTH = 20
     private val ID_ONLY = Regex("""[A-Za-z]{1,2}\d{1,4}""")
 

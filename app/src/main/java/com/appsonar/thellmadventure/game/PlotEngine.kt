@@ -116,12 +116,56 @@ object PlotEngine {
         return if (lock.id in save.world.plot!!.progress.opened) LockUse.OPENED else LockUse.STAYS_SHUT
     }
 
+    /** What tapping a locked door, building or container leads to. */
+    sealed class LockTap {
+        object Opened : LockTap()
+        class StaysShut(val itemName: String) : LockTap()
+        object ShowHint : LockTap()
+    }
+
     /**
-     * Starts the plot again for a saved story: progress back to the start,
-     * bindings kept only where the copied world still has the thing.
+     * The player taps locked thing [worldId]: with an active item from the
+     * inventory the engine tries it as the opener, without one only the
+     * lock's hint is shown.
+     */
+    fun tapLock(save: GameSave, activeItemId: String?, worldId: String): LockTap {
+        val active = activeItemId?.let { save.world.items[it] }?.takeIf { it.holder == Item.HOLDER_INVENTORY }
+            ?: return LockTap.ShowHint
+        return when (useOnLock(save, active.id, worldId)) {
+            LockUse.OPENED -> LockTap.Opened
+            LockUse.STAYS_SHUT -> LockTap.StaysShut(active.name)
+            LockUse.NOT_A_LOCK -> LockTap.ShowHint
+        }
+    }
+
+    /**
+     * Starts the plot again for a saved story. The goal goes back into
+     * hiding; other plot items the player carried or used up leave the world
+     * and their bindings, so they are placed or granted anew; every bound
+     * lock is locked again (what still lies behind it stays there). Progress
+     * returns to the start, bindings stay only where the copied world still
+     * has the thing.
      */
     fun resetForReplay(save: GameSave) {
         val plot = save.world.plot ?: return
+        val world = save.world
+        val taken = setOf(Item.HOLDER_INVENTORY, Item.HOLDER_CONSUMED)
+        plot.elements.filter { it.kind == ElementKind.ITEM && it.id !in plot.start }.forEach { element ->
+            val item = plot.bindings[element.id]?.let { world.items[it] } ?: return@forEach
+            if (item.holder !in taken) return@forEach
+            if (element.id == plot.finale.goalId) {
+                item.holder = Item.HOLDER_HIDDEN
+            } else {
+                world.items.remove(item.id)
+                plot.bindings.remove(element.id)
+            }
+        }
+        plot.locks.forEach { lock ->
+            val bound = plot.bindings[lock.id] ?: return@forEach
+            world.allProps().firstOrNull { it.id == bound }?.let { it.states["verschlossen"] = true; it.states.remove("offen") }
+            world.outdoor?.buildings?.get(bound)?.locked = true
+            world.door(bound)?.second?.locked = true
+        }
         with(plot.progress) {
             stageIndex = 0
             completed.clear()

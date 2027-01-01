@@ -101,21 +101,22 @@ class PlotPlayThroughTest {
         world.plot = plot
         val save = GameSave(name = "T", world = world, roomId = GameSave.PLACE_OUTDOORS, ptx = 5, pty = 8)
 
-        // 1. Inside the hut: the lantern of stage 1, the tower door and the fire of the finale.
+        // 1. Inside the hut: the lantern of stage 1; the goal's door is held back for later.
         server.enqueue(answer(room(
             "Fischerstube", "",
             doors = JSONArray().put(JSONObject().apply {
-                put("wand", "n"); put("pos", 3); put("verschlossen", true); put("hinweis", "Rost am Schloss.")
-                put("name", "Turmtür"); put("planId", "L1")
+                put("wand", "n"); put("pos", 3); put("verschlossen", false); put("hinweis", JSONObject.NULL)
+                put("name", "Hintertür"); put("planId", "")
             }),
             props = JSONArray()
-                .put(prop("kiste", 1, "Netzkiste", item = JSONObject().put("name", "Leere Laterne").put("beschreibung", "Verbeult.").put("icon", icon()).put("planId", "G2")))
-                .put(prop("kamin", 5, "Leuchtfeuer", planId = "X1")),
+                .put(prop("kiste", 1, "Netzkiste", item = JSONObject().put("name", "Leere Laterne").put("beschreibung", "Verbeult.").put("icon", icon()).put("planId", "G2"))),
         )))
         val stube = RoomGenApi.generateInterior(context, save, hut)
-        assertTrue(prompt().contains("PLATZIERE HIER"))
-        val towerDoor = stube.doors.single { it.wall == Wall.N }
-        assertTrue(towerDoor.locked)
+        val first = prompt()
+        assertTrue(first.contains("G2 „Leere Laterne“"))
+        assertFalse("the goal's door waits for its stage", first.contains("L1 „"))
+        val backDoor = stube.doors.single { it.wall == Wall.N }
+        assertFalse(backDoor.locked)
 
         // 2. Taking the lantern completes stage 1; its reward is the key.
         GameEngine.apply(save, listOf(Effect.TakeItem(plot.bindings["G2"]!!)))
@@ -144,8 +145,22 @@ class PlotPlayThroughTest {
         assertEquals(2, plot.progress.stageIndex)
         assertTrue("O1" in plot.progress.revealed)
 
-        // 5. Oil into the lantern (the planned recipe), then the filled lantern on the fire.
+        // 5. Stage 3: the workshop behind the hut gets the fire and the locked tower door.
         GameEngine.apply(save, listOf(Effect.TakeItem(oil.id)))
+        server.enqueue(answer(room(
+            "Werkstatt", "",
+            doors = JSONArray().put(JSONObject().apply {
+                put("wand", "o"); put("pos", 2); put("verschlossen", true); put("hinweis", "Rost am Schloss.")
+                put("name", "Turmtür"); put("planId", "L1")
+            }),
+            props = JSONArray().put(prop("kamin", 4, "Leuchtfeuer", planId = "X1")),
+        )))
+        val workshop = RoomGenApi.generate(context, save, stube, backDoor)
+        assertTrue(prompt().contains("L1 „Tür des Leuchtturms“"))
+        val towerDoor = workshop.doors.single { it.wall == Wall.O }
+        assertTrue(towerDoor.locked)
+
+        // Oil into the lantern (the planned recipe), then the filled lantern on the fire.
         val lantern = world.items[plot.bindings["G2"]]!!
         server.enqueue(answer(JSONObject().apply {
             put("ergebnis", "neu"); put("text", "Das Öl füllt die Laterne.")
@@ -154,8 +169,8 @@ class PlotPlayThroughTest {
         val filled = CraftApi.craft(context, save, listOf(lantern.id, oil.id)).newItem!!
         server.takeRequest()
         server.enqueue(answer(JSONObject().put("text", "Das Feuer lodert auf.").put("erfolg", true).put("effekte", JSONArray())))
-        val fire = stube.props.single { it.id == plot.bindings["X1"] }
-        val lit = MutationApi.interact(context, save, stube.id, fire, filled)
+        val fire = workshop.props.single { it.id == plot.bindings["X1"] }
+        val lit = MutationApi.interact(context, save, workshop.id, fire, filled)
         server.takeRequest()
         GameEngine.apply(save, lit.effects)
 
@@ -171,7 +186,7 @@ class PlotPlayThroughTest {
             doors = JSONArray(),
             props = JSONArray().put(prop("truhe", 2, "Truhe", item = JSONObject().put("name", "Leuchtstein").put("beschreibung", "Glimmt.").put("icon", icon()).put("planId", "G1"))),
         )))
-        val chamber = RoomGenApi.generate(context, save, stube, towerDoor)
+        val chamber = RoomGenApi.generate(context, save, workshop, towerDoor)
         assertTrue(prompt().contains("G1 „Leuchtstein“"))
         assertEquals("Turmkammer", chamber.name)
         assertEquals(chamber.id, plot.bindings["O1"])

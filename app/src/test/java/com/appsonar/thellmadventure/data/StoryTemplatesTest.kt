@@ -2,7 +2,15 @@ package com.appsonar.thellmadventure.data
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.appsonar.thellmadventure.game.GoalChecker
+import com.appsonar.thellmadventure.game.PlotEngine
 import com.appsonar.thellmadventure.world.DemoWorld
+import com.appsonar.thellmadventure.world.Door
+import com.appsonar.thellmadventure.world.GoalType
+import com.appsonar.thellmadventure.world.Item
+import com.appsonar.thellmadventure.world.SecretGoal
+import com.appsonar.thellmadventure.world.Story
+import com.appsonar.thellmadventure.world.Wall
 import com.appsonar.thellmadventure.world.PlotFixtures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,6 +76,40 @@ class StoryTemplatesTest {
         assertFalse(plot.bindings.containsKey("X1"))
         // The running game keeps its progress.
         assertEquals(2, save.world.plot!!.progress.stageIndex)
+    }
+
+    @Test
+    fun `a template from a won game starts the plot from scratch`() {
+        val save = DemoWorld.newSave("Gewonnen")
+        val world = save.world
+        val hut = world.rooms.values.first()
+        val towerDoor = Door(Wall.N, 3, locked = false, label = "Tür des Leuchtturms").also(hut.doors::add)
+        fun item(name: String, holder: String) = Item(world.nextId("i"), name, holder = holder).also(world::addItem)
+        val goal = item("Leuchtstein", Item.HOLDER_INVENTORY)
+        val key = item("Rostiger Schlüssel", Item.HOLDER_INVENTORY)
+        val lantern = item("Leere Laterne", Item.HOLDER_CONSUMED)
+        val flint = item("Feuerstein", Item.HOLDER_INVENTORY)
+        world.story = Story("Das Licht", "…", secretGoal = SecretGoal(GoalType.BESITZE_ITEM, goal.id))
+        world.plot = PlotFixtures.plot().also { plot ->
+            plot.bindings.putAll(mapOf("G1" to goal.id, "G6" to key.id, "G2" to lantern.id, "G4" to flint.id, "L1" to world.doorKey(hut.id, towerDoor)))
+            plot.progress.stageIndex = 4
+            plot.progress.completed.addAll(listOf("S1", "S2", "S3", "S4"))
+            plot.progress.opened.add("L1")
+        }
+        save.finished = true
+
+        val created = StoryTemplates.newSaveFrom(StoryTemplates.saveFrom(context, save, "Nochmal"), "Neuer Lauf")
+        val plot = created.world.plot!!
+
+        assertEquals(Item.HOLDER_HIDDEN, created.world.items[goal.id]!!.holder)
+        assertEquals(goal.id, plot.bindings["G1"])
+        assertFalse(created.world.items.containsKey(key.id) || created.world.items.containsKey(lantern.id))
+        assertFalse(plot.bindings.containsKey("G6") || plot.bindings.containsKey("G2"))
+        assertTrue("the start item stays", created.world.inventory().any { it.id == flint.id })
+        assertTrue(created.world.door(plot.bindings["L1"]!!)!!.second.locked)
+        PlotEngine.observe(created)
+        assertFalse(GoalChecker.isReached(created))
+        assertEquals(0, plot.progress.stageIndex)
     }
 
     @Test

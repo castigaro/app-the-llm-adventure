@@ -7,6 +7,7 @@ import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.MinimalPlot
 import com.appsonar.thellmadventure.game.PlotEngine
 import com.appsonar.thellmadventure.game.PlotNames
+import com.appsonar.thellmadventure.game.PlotPlacer
 import com.appsonar.thellmadventure.game.PlotValidator
 import com.appsonar.thellmadventure.gen.ContentValidator
 import com.appsonar.thellmadventure.gen.PlotReader
@@ -286,6 +287,7 @@ object StorySynthApi {
             }
         }
         world.plot = plot
+        world.outdoor?.parcels?.values?.firstOrNull()?.let { PlotPlacer.bindStartArea(save, it) }
         PlotEngine.observe(save)
         PlotEngine.drainNotices(save)
     }
