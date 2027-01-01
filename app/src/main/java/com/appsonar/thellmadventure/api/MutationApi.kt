@@ -10,36 +10,36 @@ import com.appsonar.thellmadventure.world.Prop
 import org.json.JSONObject
 
 /**
- * Objekt-Interaktions-Schiedsrichter: „Benutze [Gegenstand] mit [Requisite]"
- * oder „Benutze [Requisite]". Ist die Interaktion neu, urteilt die KI EINMAL,
- * das Ergebnis wird als Fakt und im mutationCache manifestiert — jede
- * Wiederholung läuft danach deterministisch ohne API-Aufruf.
+ * Object interaction referee: "Use [item] with [prop]" or "Use [prop]".
+ * If the interaction is new, the AI judges ONCE, and the result manifests as
+ * a fact and in the mutationCache – every repetition then runs
+ * deterministically without an API call.
  */
 object MutationApi {
 
     class Result(
         val text: String,
-        val erfolg: Boolean,
-        val effekte: List<Effect>,
-        /** true, wenn das Ergebnis aus dem Cache kam (keine Effekte mehr anwenden). */
-        val gecacht: Boolean,
+        val success: Boolean,
+        val effects: List<Effect>,
+        /** true if the result came from the cache (apply no more effects). */
+        val cached: Boolean,
     )
 
     private fun cacheKey(prop: Prop, withItem: Item?): String = "${prop.id}|${withItem?.id ?: "-"}"
 
     /**
-     * Führt die Interaktion aus. [ortId] ist der Ort der Requisite (Raum-Id
-     * oder [com.appsonar.thellmadventure.data.GameSave.ORT_DRAUSSEN]).
-     * Cache-Treffer → sofortiges Ergebnis ohne Effekte (die manifestierten
-     * schon). Sonst ein KI-Aufruf; das Ergebnis wird gecacht.
+     * Runs the interaction. [placeId] is the place of the prop (room id
+     * or [com.appsonar.thellmadventure.data.GameSave.PLACE_OUTDOORS]).
+     * Cache hit → immediate result without effects (those have already
+     * manifested). Otherwise one AI call; the result is cached.
      */
-    fun interact(context: Context, save: GameSave, ortId: String, prop: Prop, withItem: Item?): Result {
+    fun interact(context: Context, save: GameSave, placeId: String, prop: Prop, withItem: Item?): Result {
         val key = cacheKey(prop, withItem)
         save.world.mutationCache[key]?.let { cached ->
-            return Result(cached, erfolg = true, effekte = emptyList(), gecacht = true)
+            return Result(cached, success = true, effects = emptyList(), cached = true)
         }
 
-        val erlaubt = WhitelistCatalog.forMutation(save, ortId, prop, withItem)
+        val allowed = WhitelistCatalog.forMutation(save, placeId, prop, withItem)
         val system = buildString {
             appendLine(
                 "Du bist der Spielleiter eines deutschsprachigen Adventures und beurteilst EINE " +
@@ -50,31 +50,31 @@ object MutationApi {
             appendLine()
             appendLine("REGELN:")
             appendLine("- text: 1-2 Sätze, was geschieht (auch bei Misserfolg atmosphärisch).")
-            appendLine("- effekte: nur IDs aus dieser Liste (leer erlaubt): ${erlaubt.joinToString(", ")}")
+            appendLine("- effekte: nur IDs aus dieser Liste (leer erlaubt): ${allowed.joinToString(", ")}")
             append("  fakt:<text> für einen Merksatz ist immer erlaubt. Bleib im Rahmen der Story.")
         }
-        val aktion = if (withItem != null) {
+        val action = if (withItem != null) {
             "Der Spieler benutzt „${withItem.name}“ (${withItem.id}) mit „${prop.name}“ (${prop.id})."
         } else {
             "Der Spieler benutzt „${prop.name}“ (${prop.id})."
         }
-        val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, aktion))
+        val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, action))
         val raw = LlmClient.chat(context, system, turns, maxTokens = 1024, schema = Schemas.mutation())
         val json = LlmClient.extractJson(raw)
 
         val text = json.optString("text").ifBlank { "Nichts geschieht." }.take(300)
-        val erfolg = json.optBoolean("erfolg", false)
-        val gemeldet = mutableListOf<String>()
+        val success = json.optBoolean("erfolg", false)
+        val reported = mutableListOf<String>()
         json.optJSONArray("effekte")?.let { arr ->
-            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(gemeldet::add)
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(reported::add)
         }
-        val effekte = WhitelistCatalog.resolve(save, gemeldet, erlaubt.toSet())
+        val effects = WhitelistCatalog.resolve(save, reported, allowed.toSet())
 
-        // Erfolgreiche Interaktionen manifestieren (Cache + Fakt).
-        if (erfolg) {
+        // Manifest successful interactions (cache + fact).
+        if (success) {
             save.world.mutationCache[key] = text
             save.world.addFact("Interaktion $key: ${text.take(80)}")
         }
-        return Result(text, erfolg, effekte, gecacht = false)
+        return Result(text, success, effects, cached = false)
     }
 }

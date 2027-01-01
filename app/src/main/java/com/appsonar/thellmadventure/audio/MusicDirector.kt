@@ -10,125 +10,125 @@ import com.appsonar.thellmadventure.world.MelodySpec
 import java.util.concurrent.Executors
 
 /**
- * Spielt je Ort die passende Musik und die Geräusche der Umgebung. Beides
- * mischt der [Mischer]; hier liegen der Abspiel-Thread, das Rechnen im
- * Hintergrund und ein kleiner Zwischenspeicher, damit ein wiederbetretener Ort
- * sofort klingt. Schalter und Lautstärken über [AppSettings]; die KI kann
- * eigene Melodien beisteuern.
+ * Plays the matching music and the ambient sounds for each place. The [Mixer]
+ * mixes both; this class holds the playback thread, the background rendering
+ * and a small cache, so that a re-entered place sounds right away. Switches
+ * and volumes via [AppSettings]; the AI can contribute melodies of its
+ * own.
  */
 class MusicDirector(private val context: Context) {
 
-    private val mischer = Mischer()
-    @Volatile private var laeuft: Ausgabe? = null
+    private val mixer = Mixer()
+    @Volatile private var running: Output? = null
 
-    @Volatile private var gewuenschteMusik: String? = null
-    @Volatile private var gewuenschteUmgebung: Map<Dauerklang, Float> = emptyMap()
+    @Volatile private var desiredMusic: String? = null
+    @Volatile private var desiredAmbience: Map<AmbientSound, Float> = emptyMap()
 
     /**
-     * Stets nur ein Stück auf einmal rechnen, mit Vorrang für das Bild. Nicht
-     * THREAD_PRIORITY_BACKGROUND: Dort teilt Android so wenig Rechenzeit zu,
-     * dass die Musik viele Sekunden auf sich warten ließe.
+     * Always render only one piece at a time, with priority for the picture. Not
+     * THREAD_PRIORITY_BACKGROUND: there Android allots so little CPU time that
+     * the music would keep the player waiting for many seconds.
      */
-    private val rechner = Executors.newSingleThreadExecutor { r ->
+    private val renderer = Executors.newSingleThreadExecutor { r ->
         Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 4 * Process.THREAD_PRIORITY_LESS_FAVORABLE); r.run() }, "Klangrechner").apply { isDaemon = true }
     }
 
-    /** Gerechnete Schleifen, die ältesten fallen bei [CACHE_SAMPLES] heraus. Nur auf [rechner] benutzt. */
+    /** Rendered loops; the oldest drop out at [CACHE_SAMPLES]. Used only on [renderer]. */
     private val cache = LinkedHashMap<String, ShortArray>(16, 0.75f, true)
 
-    private fun schleife(id: String, rechnen: () -> ShortArray): ShortArray {
+    private fun loop(id: String, compute: () -> ShortArray): ShortArray {
         cache[id]?.let { return it }
-        val pcm = rechnen()
+        val pcm = compute()
         cache[id] = pcm
-        val alte = cache.keys.iterator()
-        while (cache.size > 1 && cache.values.sumOf { it.size } > CACHE_SAMPLES) { alte.next().let { if (it != id) alte.remove() } }
+        val oldKeys = cache.keys.iterator()
+        while (cache.size > 1 && cache.values.sumOf { it.size } > CACHE_SAMPLES) { oldKeys.next().let { if (it != id) oldKeys.remove() } }
         return pcm
     }
 
     /**
-     * Wechselt zur Melodie eines Orts. [spec] ist die manifestierte
-     * KI-Melodie (oder null → eingebaute nach Orts-Id).
+     * Switches to the melody of a place. [spec] is the manifested
+     * AI melody (or null → a built-in one by place id).
      */
     fun switchTo(roomId: String, spec: MelodySpec?) {
         applyVolume()
         if (!AppSettings.isMusicEnabled(context)) {
-            gewuenschteMusik = null
-            mischer.musik(null, null)
+            desiredMusic = null
+            mixer.music(null, null)
             return
         }
-        val melodie = spec ?: Melodies.forRoom(roomId)
-        // KI-Melodien tragen ihre Id nur innerhalb eines Spielstands eindeutig.
-        val id = "${melodie.id}/${System.identityHashCode(melodie)}"
-        gewuenschteMusik = id
-        starten()
-        if (mischer.musikId == id) return
-        rechner.execute {
-            if (gewuenschteMusik != id) return@execute // inzwischen weitergezogen
-            val pcm = schleife(id) { MelodySynth.render(melodie) }
-            if (gewuenschteMusik == id) mischer.musik(id, pcm)
+        val melody = spec ?: Melodies.forRoom(roomId)
+        // AI melodies carry an id that is unique only within one save game.
+        val id = "${melody.id}/${System.identityHashCode(melody)}"
+        desiredMusic = id
+        start()
+        if (mixer.musicId == id) return
+        renderer.execute {
+            if (desiredMusic != id) return@execute // moved on in the meantime
+            val pcm = loop(id) { MelodySynth.render(melody) }
+            if (desiredMusic == id) mixer.music(id, pcm)
         }
     }
 
-    /** Stellt die Geräusche der Umgebung ein; darf bei jedem Schritt gerufen werden. */
-    fun umgebung(klaenge: Map<Dauerklang, Float>) {
-        val aktiv = if (AppSettings.isSfxEnabled(context)) klaenge else emptyMap()
-        gewuenschteUmgebung = aktiv
-        mischer.umgebungNur(aktiv.keys)
-        if (aktiv.isEmpty()) return
-        starten()
-        aktiv.forEach { (klang, laut) ->
-            mischer.umgebung(klang, laut, null)
-            rechner.execute {
-                val jetzt = gewuenschteUmgebung[klang] ?: return@execute
-                mischer.umgebung(klang, jetzt, schleife("umgebung/$klang") { UmgebungSynth.render(klang) })
+    /** Sets the ambient sounds; may be called on every step. */
+    fun ambience(sounds: Map<AmbientSound, Float>) {
+        val active = if (AppSettings.isSfxEnabled(context)) sounds else emptyMap()
+        desiredAmbience = active
+        mixer.ambienceOnly(active.keys)
+        if (active.isEmpty()) return
+        start()
+        active.forEach { (sound, level) ->
+            mixer.ambience(sound, level, null)
+            renderer.execute {
+                val current = desiredAmbience[sound] ?: return@execute
+                mixer.ambience(sound, current, loop("umgebung/$sound") { AmbienceSynth.render(sound) })
             }
         }
     }
 
-    /** Blendet kurz aus und gibt die Tonausgabe frei. */
+    /** Fades out briefly and releases the audio output. */
     fun stop() {
-        gewuenschteMusik = null
-        gewuenschteUmgebung = emptyMap()
-        mischer.ausblenden = true
-        laeuft = null
+        desiredMusic = null
+        desiredAmbience = emptyMap()
+        mixer.fadeOut = true
+        running = null
     }
 
     fun applyVolume() {
-        mischer.musikLautstaerke = AppSettings.musicVolume(context)
-        mischer.umgebungLautstaerke = AppSettings.sfxVolume(context) * UMGEBUNG_ANTEIL
+        mixer.musicVolume = AppSettings.musicVolume(context)
+        mixer.ambienceVolume = AppSettings.sfxVolume(context) * AMBIENCE_SHARE
     }
 
-    /** Alles leiser drehen, solange die Sprachausgabe spricht. */
+    /** Turns everything down while the speech output is talking. */
     fun duck(active: Boolean) {
-        mischer.gedaempft = active
+        mixer.ducked = active
     }
 
-    /** Endgültig aufräumen (Bildschirm wird zerstört). */
+    /** Final cleanup (the screen is being destroyed). */
     fun release() {
         stop()
-        rechner.shutdownNow()
+        renderer.shutdownNow()
     }
 
-    private fun starten() {
+    private fun start() {
         applyVolume()
-        mischer.ausblenden = false
-        if (laeuft?.isAlive == true) return
-        laeuft = Ausgabe().also { it.start() }
+        mixer.fadeOut = false
+        if (running?.isAlive == true) return
+        running = Output().also { it.start() }
     }
 
-    /** Schreibt den Mischer fortlaufend in einen AudioTrack, bis er verstummt ist. */
-    private inner class Ausgabe : Thread("Mischpult") {
+    /** Writes the mixer continuously into an AudioTrack until it has gone silent. */
+    private inner class Output : Thread("Mischpult") {
         init { isDaemon = true }
 
         override fun run() {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            val track = runCatching { oeffnen() }.getOrNull() ?: return
+            val track = runCatching { open() }.getOrNull() ?: return
             runCatching {
                 track.play()
                 val block = ShortArray(BLOCK_FRAMES * 2)
-                // Eine abgelöste Ausgabe endet, sobald sie ausgeblendet hat.
-                while (!mischer.verstummt && (laeuft === this || mischer.ausblenden)) {
-                    mischer.fuellen(block)
+                // A replaced output ends as soon as it has faded out.
+                while (!mixer.silenced && (running === this || mixer.fadeOut)) {
+                    mixer.fill(block)
                     if (track.write(block, 0, block.size) < 0) break
                 }
                 track.stop()
@@ -136,8 +136,8 @@ class MusicDirector(private val context: Context) {
             runCatching { track.release() }
         }
 
-        private fun oeffnen(): AudioTrack {
-            val mindestens = AudioTrack.getMinBufferSize(Klang.RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+        private fun open(): AudioTrack {
+            val minimum = AudioTrack.getMinBufferSize(SoundKit.RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
             return AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -147,23 +147,23 @@ class MusicDirector(private val context: Context) {
                 )
                 .setAudioFormat(
                     AudioFormat.Builder()
-                        .setSampleRate(Klang.RATE)
+                        .setSampleRate(SoundKit.RATE)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .build(),
                 )
-                .setBufferSizeInBytes(maxOf(mindestens, BLOCK_FRAMES * 4 * 3))
+                .setBufferSizeInBytes(maxOf(minimum, BLOCK_FRAMES * 4 * 3))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }
     }
 
     private companion object {
-        /** Ein Block sind knapp 100 ms — selten genug für den Akku, schnell genug zum Dämpfen. */
+        /** One block is just under 100 ms – rare enough for the battery, fast enough for ducking. */
         const val BLOCK_FRAMES = 4096
-        /** Rund 24 MB gerechnete Schleifen. */
+        /** About 24 MB of rendered loops. */
         const val CACHE_SAMPLES = 12_000_000
-        /** Die Umgebung bleibt Hintergrund, auch wenn Effekte laut gestellt sind. */
-        const val UMGEBUNG_ANTEIL = 0.26f
+        /** The ambience stays in the background even when effects are turned up. */
+        const val AMBIENCE_SHARE = 0.26f
     }
 }

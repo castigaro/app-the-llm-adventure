@@ -5,18 +5,18 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * JSON-Datei-Speicher für die Spielstände — gleiche Philosophie wie bei den
- * anderen AppSonar-Apps (schlanker als eine Datenbank), aber EINE DATEI PRO
- * SPIELSTAND: die KI-generierten Welten wachsen auf hunderte Kilobyte, und
- * der Autosave nach jeder Aktion soll nur den eigenen Stand schreiben.
- * Geschrieben wird atomar (Temp-Datei + Umbenennen). Alle Zugriffe sind
- * synchronisiert: Der StoryWeber legt Stände aus einem Hintergrund-Thread an.
+ * JSON file store for the saves – same philosophy as in the other AppSonar
+ * apps (leaner than a database), but ONE FILE PER SAVE: the AI-generated
+ * worlds grow to hundreds of kilobytes, and the autosave after every action
+ * should write only its own save. Writes are atomic (temp file + rename).
+ * All access is synchronized: the StoryWeaver creates saves from a
+ * background thread.
  */
 object SaveStore {
 
     private var cache: MutableMap<String, GameSave>? = null
 
-    /** Nur für Tests: verwirft den In-Memory-Cache, erzwingt Neuladen. */
+    /** Tests only: discards the in-memory cache, forces a reload. */
     internal fun resetForTest() {
         cache = null
     }
@@ -61,7 +61,7 @@ object SaveStore {
         write(context, save)
     }
 
-    /** Schreibt den Stand mit frischem Zeitstempel weg — nur seine eigene Datei. */
+    /** Writes the save with a fresh timestamp – only its own file. */
     @Synchronized
     fun update(context: Context, save: GameSave) {
         save.updatedAt = System.currentTimeMillis()
@@ -75,6 +75,6 @@ object SaveStore {
         fileFor(context, save.id).delete()
     }
 
-    /** Der jüngste Spielstand — für „Weiterspielen". */
+    /** The newest save – for „Weiterspielen". */
     fun newest(context: Context): GameSave? = getAll(context).firstOrNull()
 }

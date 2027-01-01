@@ -19,42 +19,42 @@ class MelodySynthTest {
     )
 
     @Test
-    fun `gleiche Spec ergibt identisches PCM (deterministisch)`() {
+    fun `same spec yields identical PCM (deterministic)`() {
         val a = MelodySynth.render(spec())
         val b = MelodySynth.render(spec())
         assertArrayEquals(a, b)
     }
 
     @Test
-    fun `Schleife besteht aus ganzen Durchgaengen in Stereo`() {
+    fun `loop consists of whole passes in stereo`() {
         val spec = spec(tempo = 90)
         val pcm = MelodySynth.render(spec)
-        val schlag = MelodySynth.SAMPLE_RATE * 60 / 90
-        // 8 Schläge je Durchgang: max(Melodie 4, Akkorde * 2 = 8, 8)
-        assertEquals(8, MelodySynth.schlaege(spec))
-        assertEquals(8 * MelodySynth.durchgaenge(spec) * schlag * MelodySynth.KANAELE, pcm.size)
-        assertTrue("lang genug, um nicht zu nerven", pcm.size / MelodySynth.KANAELE / MelodySynth.SAMPLE_RATE >= 25)
+        val beat = MelodySynth.SAMPLE_RATE * 60 / 90
+        // 8 beats per pass: max(melody 4, chords * 2 = 8, 8)
+        assertEquals(8, MelodySynth.hits(spec))
+        assertEquals(8 * MelodySynth.passes(spec) * beat * MelodySynth.CHANNELS, pcm.size)
+        assertTrue("lang genug, um nicht zu nerven", pcm.size / MelodySynth.CHANNELS / MelodySynth.SAMPLE_RATE >= 25)
     }
 
     @Test
-    fun `lange KI-Melodien laufen nur einmal und sprengen den Speicher nicht`() {
-        val lang = MelodySpec("l", tempoBpm = 60, melody = List(64) { Note(60 + it % 12, 4) })
-        assertEquals(64, MelodySynth.schlaege(lang))
-        assertEquals(1, MelodySynth.durchgaenge(lang))
+    fun `long AI melodies play only once and do not overflow the memory`() {
+        val longSpec = MelodySpec("l", tempoBpm = 60, melody = List(64) { Note(60 + it % 12, 4) })
+        assertEquals(64, MelodySynth.hits(longSpec))
+        assertEquals(1, MelodySynth.passes(longSpec))
     }
 
     @Test
-    fun `alle Melodien sind gleich laut und uebersteuern nicht`() {
+    fun `all melodies are equally loud and do not clip`() {
         Melodies.BUILTINS.forEach { melody ->
             val pcm = MelodySynth.render(melody)
-            val mittel = Math.sqrt(pcm.sumOf { it.toDouble() * it } / pcm.size) / 32768
-            assertEquals(melody.id, 0.085, mittel, 0.01)
+            val mean = Math.sqrt(pcm.sumOf { it.toDouble() * it } / pcm.size) / 32768
+            assertEquals(melody.id, 0.085, mean, 0.01)
             assertTrue(melody.id, pcm.maxOf { Math.abs(it.toInt()) } < 31_000)
         }
     }
 
     @Test
-    fun `alle eingebauten Melodien rendern ohne Absturz und mit Inhalt`() {
+    fun `all built-in melodies render without crashing and with content`() {
         Melodies.BUILTINS.forEach { melody ->
             val pcm = MelodySynth.render(melody)
             assertTrue("${melody.id} sollte klingen", pcm.isNotEmpty())
@@ -63,17 +63,17 @@ class MelodySynthTest {
     }
 
     @Test
-    fun `forRoom ist deterministisch fuer dieselbe Raum-Id`() {
+    fun `forRoom is deterministic for the same room id`() {
         assertEquals(Melodies.forRoom("r7").id, Melodies.forRoom("r7").id)
     }
 
     @Test
-    fun `leere Melodie ergibt trotzdem einen hoerbaren Pad-Loop`() {
-        val nurPads = MelodySpec(
+    fun `empty melody still yields an audible pad loop`() {
+        val padsOnly = MelodySpec(
             id = "p", tempoBpm = 80, timbre = Timbre.ORGEL,
             chords = listOf(Chord.C, Chord.G), bass = emptyList(), melody = emptyList(),
         )
-        val pcm = MelodySynth.render(nurPads)
+        val pcm = MelodySynth.render(padsOnly)
         assertTrue(pcm.isNotEmpty())
         assertTrue(pcm.any { it.toInt() != 0 })
     }

@@ -52,17 +52,17 @@ class DialogApiTest {
         put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
     }.toString())
 
-    private fun saveWithNpc(rolle: String): Pair<GameSave, Npc> {
+    private fun saveWithNpc(role: String): Pair<GameSave, Npc> {
         val world = WorldState()
         val room = Room("r1", "Halle", 8, 6)
         world.addRoom(room)
-        val npc = Npc("n1", "Jorin", "r1", 4, 3, charakterkarte = "Mürrisch.", rolle = rolle)
+        val npc = Npc("n1", "Jorin", "r1", 4, 3, characterCard = "Mürrisch.", role = role)
         world.addNpc(npc); room.npcIds.add("n1")
         return GameSave(name = "T", world = world, roomId = "r1") to npc
     }
 
     @Test
-    fun `Dialog liefert Rede und Optionen und filtert Effekte`() {
+    fun `dialog returns speech and options and filters effects`() {
         val (save, npc) = saveWithNpc("Wächter")
         val ring = Item("i1", "Ring", holder = Item.holderNpc("n1"))
         save.world.addItem(ring)
@@ -70,37 +70,37 @@ class DialogApiTest {
         server.enqueue(anthropic(JSONObject().apply {
             put("sag", "Was willst du?")
             put("optionen", JSONArray().put("Den Ring, bitte.").put("Nichts."))
-            put("effekte", JSONArray().put("gib:i1").put("zustand:p99.an=an")) // zweiter ist ungültig
+            put("effekte", JSONArray().put("gib:i1").put("zustand:p99.an=an")) // second one is invalid
         }.toString()))
 
-        val turn = DialogApi.turn(context, save, npc, gewaehlteOption = null)
+        val turn = DialogApi.turn(context, save, npc, chosenOption = null)
 
-        assertEquals("Was willst du?", turn.sag)
-        assertEquals(2, turn.optionen.size)
-        // Nur der gültige Effekt bleibt
-        assertEquals(1, turn.effekte.size)
-        assertTrue(turn.effekte.first() is Effect.GiveItemToPlayer)
+        assertEquals("Was willst du?", turn.say)
+        assertEquals(2, turn.options.size)
+        // Only the valid effect remains
+        assertEquals(1, turn.effects.size)
+        assertTrue(turn.effects.first() is Effect.GiveItemToPlayer)
     }
 
     @Test
-    fun `neues_item ohne erhalte-NEU wird verworfen`() {
-        val (save, npc) = saveWithNpc("Händler") // darf erschaffen
+    fun `new item without erhalte-NEU is discarded`() {
+        val (save, npc) = saveWithNpc("Händler") // may create
         server.enqueue(anthropic(JSONObject().apply {
             put("sag", "Hier, nimm.")
             put("optionen", JSONArray().put("Danke."))
-            put("effekte", JSONArray()) // KEIN erhalte:NEU
+            put("effekte", JSONArray()) // NO erhalte:NEU
             put("neues_item", JSONObject().put("name", "Trank")
                 .put("icon", JSONObject().put("motiv", "flasche").put("material", "glas").put("farbe", 2).put("leuchtet", false).put("abgenutzt", false)))
         }.toString()))
 
-        val turn = DialogApi.turn(context, save, npc, gewaehlteOption = null)
+        val turn = DialogApi.turn(context, save, npc, chosenOption = null)
 
-        // Ohne erhalte:NEU darf kein Gegenstand ins Inventar wandern
-        assertTrue(turn.effekte.none { it is Effect.GiveItemToPlayer })
+        // Without erhalte:NEU no item may move into the inventory
+        assertTrue(turn.effects.none { it is Effect.GiveItemToPlayer })
     }
 
     @Test
-    fun `Prosa statt JSON wird einmal mit Fehler-Feedback wiederholt`() {
+    fun `prose instead of JSON is retried once with error feedback`() {
         val (save, npc) = saveWithNpc("Wächter")
         server.enqueue(anthropic("Die Zeichen, die du überall siehst, sind uralt."))
         server.enqueue(anthropic(JSONObject().apply {
@@ -109,17 +109,17 @@ class DialogApiTest {
             put("effekte", JSONArray())
         }.toString()))
 
-        val turn = DialogApi.turn(context, save, npc, gewaehlteOption = null)
+        val turn = DialogApi.turn(context, save, npc, chosenOption = null)
 
-        assertEquals("Also gut.", turn.sag)
+        assertEquals("Also gut.", turn.say)
         assertEquals(2, server.requestCount)
     }
 
     @Test
-    fun `Gespraech beginnt und endet immer mit einer User-Nachricht`() {
+    fun `conversation always starts and ends with a user message`() {
         val (save, npc) = saveWithNpc("Wächter")
-        // Frühere Unterhaltung: Eröffnung der Figur (assistant) steht am Anfang
-        // UND am Ende der Historie — neuere Modelle lehnen das als Prefill ab.
+        // Earlier conversation: the character's opening (assistant) is at the start
+        // AND at the end of the history – newer models reject that as a prefill.
         save.historyFor(npc.id).add(
             com.appsonar.thellmadventure.data.DialogMessage(
                 com.appsonar.thellmadventure.data.DialogMessage.ROLE_NPC, "Geh weiter."
@@ -131,7 +131,7 @@ class DialogApiTest {
             put("effekte", JSONArray())
         }.toString()))
 
-        DialogApi.turn(context, save, npc, gewaehlteOption = null)
+        DialogApi.turn(context, save, npc, chosenOption = null)
 
         val body = JSONObject(server.takeRequest().body.readUtf8())
         val messages = body.getJSONArray("messages")
@@ -140,8 +140,8 @@ class DialogApiTest {
     }
 
     @Test
-    fun `Rolle ohne Geber-Eigenschaft darf nichts erschaffen`() {
-        val (save, npc) = saveWithNpc("Gespenst") // keine Geber-Rolle
+    fun `role without giver trait may not create anything`() {
+        val (save, npc) = saveWithNpc("Gespenst") // not a giver role
         server.enqueue(anthropic(JSONObject().apply {
             put("sag", "Buh.")
             put("optionen", JSONArray().put("Hallo."))
@@ -150,7 +150,7 @@ class DialogApiTest {
                 .put("icon", JSONObject().put("motiv", "muenze").put("material", "messing").put("farbe", 3).put("leuchtet", false).put("abgenutzt", false)))
         }.toString()))
 
-        val turn = DialogApi.turn(context, save, npc, gewaehlteOption = null)
-        assertTrue(turn.effekte.none { it is Effect.GiveItemToPlayer })
+        val turn = DialogApi.turn(context, save, npc, chosenOption = null)
+        assertTrue(turn.effects.none { it is Effect.GiveItemToPlayer })
     }
 }

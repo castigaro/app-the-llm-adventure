@@ -63,7 +63,7 @@ class CraftApiTest {
     }
 
     @Test
-    fun `erfolgreiches Craften verbraucht Zutaten und legt Ergebnis ins Inventar`() {
+    fun `successful crafting consumes ingredients and puts the result into the inventory`() {
         val save = saveWithTwoItems()
         val ids = save.world.inventory().map { it.id }
         server.enqueue(anthropic(JSONObject().apply {
@@ -75,17 +75,17 @@ class CraftApiTest {
 
         val res = CraftApi.craft(context, save, ids)
 
-        assertTrue(res.erfolg)
-        assertEquals("Angel", res.neuesItem?.name)
-        assertTrue(res.neuesItem?.holder == Item.HOLDER_INVENTORY)
-        // Zutaten sind verbraucht
+        assertTrue(res.success)
+        assertEquals("Angel", res.newItem?.name)
+        assertTrue(res.newItem?.holder == Item.HOLDER_INVENTORY)
+        // Ingredients are consumed
         ids.forEach { assertEquals(Item.HOLDER_CONSUMED, save.world.items[it]!!.holder) }
-        // Rezept ist manifestiert
+        // Recipe is manifested
         assertNotNull(save.world.recipeFor(ids))
     }
 
     @Test
-    fun `unmoegliche Kombination wird gecacht und beim zweiten Mal nicht erneut gefragt`() {
+    fun `impossible combination is cached and not asked again the second time`() {
         val save = saveWithTwoItems()
         val ids = save.world.inventory().map { it.id }
         server.enqueue(anthropic(JSONObject().apply {
@@ -94,17 +94,17 @@ class CraftApiTest {
         }.toString()))
 
         val first = CraftApi.craft(context, save, ids)
-        assertFalse(first.erfolg)
+        assertFalse(first.success)
         assertEquals(1, server.requestCount)
 
-        // Zweiter Versuch: Cache-Treffer, KEIN weiterer Request
+        // Second attempt: cache hit, NO further request
         val second = CraftApi.craft(context, save, ids)
-        assertFalse(second.erfolg)
+        assertFalse(second.success)
         assertEquals(1, server.requestCount)
     }
 
     @Test
-    fun `bekanntes Erfolgsrezept liefert erneut ein Ergebnis ohne API-Aufruf`() {
+    fun `known successful recipe yields a result again without an API call`() {
         val save = saveWithTwoItems()
         val ids = save.world.inventory().map { it.id }
         server.enqueue(anthropic(JSONObject().apply {
@@ -115,12 +115,12 @@ class CraftApiTest {
         }.toString()))
         CraftApi.craft(context, save, ids)
 
-        // Erneut dieselben (frisch beschaffte, gleichnamige) Zutaten hinzufügen
+        // Add the same (freshly obtained, same-named) ingredients again
         val c = Item(save.world.nextId("i"), "Stock", holder = Item.HOLDER_INVENTORY, icon = IconSpec.derived("Stock"))
         val d = Item(save.world.nextId("i"), "Schnur", holder = Item.HOLDER_INVENTORY, icon = IconSpec.derived("Schnur"))
-        // Cache-Key basiert auf IDs — für dieses Rezept nutzen wir die Originale
-        // erneut nicht möglich (verbraucht), daher prüfen wir den Replay-Pfad
-        // über recipeFor mit denselben Original-IDs:
+        // Cache key is based on IDs – using the originals for this recipe again
+        // is not possible (consumed), so we check the replay path
+        // via recipeFor with the same original IDs:
         assertNotNull(save.world.recipeFor(ids))
         assertEquals(1, server.requestCount)
     }

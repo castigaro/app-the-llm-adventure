@@ -3,20 +3,20 @@ package com.appsonar.thellmadventure.game
 import java.util.ArrayDeque
 
 /**
- * Breitensuche auf einem Kachelgitter. Bewusst simpel gehalten: Räume sind
- * maximal 16×12 Kacheln, die Außenkarte maximal ~24 Parzellen à 12×12 —
- * das sind wenige tausend Kacheln, da braucht es kein A*.
+ * Breadth-first search on a tile grid. Deliberately kept simple: rooms are
+ * at most 16×12 tiles, the outdoor map at most ~24 parcels of 12×12 –
+ * that is a few thousand tiles, no need for A*.
  *
- * Für die Außenkarte gibt es die Varianten mit expliziten Grenzen
- * [minX, minY, maxXExkl, maxYExkl] — dort sind Kachelkoordinaten global
- * und können negativ sein. Die (w, h)-Signaturen delegieren mit (0, 0).
+ * For the outdoor map there are the variants with explicit bounds
+ * [minX, minY, maxXExcl, maxYExcl] – there tile coordinates are global
+ * and can be negative. The (w, h) signatures delegate with (0, 0).
  */
 object Pathfinder {
 
     /**
-     * Kürzester Pfad von [start] nach [target] (beide exklusive/inklusive:
-     * das Ergebnis enthält [target], aber nicht [start]). Leer, wenn kein
-     * Pfad existiert oder Start gleich Ziel ist.
+     * Shortest path from [start] to [target] (exclusive/inclusive respectively:
+     * the result contains [target] but not [start]). Empty if no
+     * path exists or start equals target.
      */
     fun findPath(
         w: Int, h: Int,
@@ -26,13 +26,13 @@ object Pathfinder {
     ): List<Pair<Int, Int>> = findPath(0, 0, w, h, walkable, start, target)
 
     fun findPath(
-        minX: Int, minY: Int, maxXExkl: Int, maxYExkl: Int,
+        minX: Int, minY: Int, maxXExcl: Int, maxYExcl: Int,
         walkable: (Int, Int) -> Boolean,
         start: Pair<Int, Int>,
         target: Pair<Int, Int>,
     ): List<Pair<Int, Int>> {
         if (start == target) return emptyList()
-        if (target.first !in minX until maxXExkl || target.second !in minY until maxYExkl) return emptyList()
+        if (target.first !in minX until maxXExcl || target.second !in minY until maxYExcl) return emptyList()
         if (!walkable(target.first, target.second)) return emptyList()
 
         val prev = HashMap<Pair<Int, Int>, Pair<Int, Int>>()
@@ -46,7 +46,7 @@ object Pathfinder {
             if (cur == target) break
             for ((dx, dy) in NEIGHBORS) {
                 val next = cur.first + dx to cur.second + dy
-                if (next.first !in minX until maxXExkl || next.second !in minY until maxYExkl) continue
+                if (next.first !in minX until maxXExcl || next.second !in minY until maxYExcl) continue
                 if (next in seen || !walkable(next.first, next.second)) continue
                 seen.add(next)
                 prev[next] = cur
@@ -66,9 +66,9 @@ object Pathfinder {
     }
 
     /**
-     * Pfad zur nächstgelegenen begehbaren Nachbarkachel von [target] — zum
-     * Herantreten an blockierende Requisiten und Figuren. Steht der Spieler
-     * bereits daneben, kommt eine leere Liste zurück (kein Weg nötig).
+     * Path to the nearest walkable neighbor tile of [target] – for stepping
+     * up to blocking props and characters. If the player already stands
+     * next to it, an empty list comes back (no path needed).
      */
     fun findPathAdjacent(
         w: Int, h: Int,
@@ -78,7 +78,7 @@ object Pathfinder {
     ): List<Pair<Int, Int>>? = findPathAdjacent(0, 0, w, h, walkable, start, target)
 
     fun findPathAdjacent(
-        minX: Int, minY: Int, maxXExkl: Int, maxYExkl: Int,
+        minX: Int, minY: Int, maxXExcl: Int, maxYExcl: Int,
         walkable: (Int, Int) -> Boolean,
         start: Pair<Int, Int>,
         target: Pair<Int, Int>,
@@ -86,14 +86,14 @@ object Pathfinder {
         val candidates = NEIGHBORS
             .map { (dx, dy) -> target.first + dx to target.second + dy }
             .filter {
-                it.first in minX until maxXExkl && it.second in minY until maxYExkl &&
+                it.first in minX until maxXExcl && it.second in minY until maxYExcl &&
                     walkable(it.first, it.second)
             }
         if (candidates.isEmpty()) return null
         if (start in candidates) return emptyList()
         return candidates
             .mapNotNull { cand ->
-                findPath(minX, minY, maxXExkl, maxYExkl, walkable, start, cand).takeIf { it.isNotEmpty() }
+                findPath(minX, minY, maxXExcl, maxYExcl, walkable, start, cand).takeIf { it.isNotEmpty() }
             }
             .minByOrNull { it.size }
     }

@@ -9,10 +9,10 @@ import com.appsonar.thellmadventure.world.PropType
 import java.util.concurrent.Executors
 
 /**
- * Kurze Soundeffekte — komplett synthetisiert ([SfxSynth], keine Audio-Assets).
- * Rechnen, Anlegen und Abspielen laufen auf einem eigenen Thread, damit ein
- * Schrittgeräusch nie ein Bild kostet. Jeder Clip behält seinen AudioTrack und
- * wird beim nächsten Mal nur zurückgespult. Schalter und Lautstärke über
+ * Short sound effects – fully synthesized ([SfxSynth], no audio assets).
+ * Rendering, creating and playing run on a thread of their own, so that a
+ * footstep sound never costs a frame. Every clip keeps its AudioTrack and is
+ * only rewound the next time. Switch and volume via
  * [AppSettings].
  */
 object Sfx {
@@ -22,18 +22,18 @@ object Sfx {
     const val CRAFT = "craft"
     const val SUCCESS = "erfolg"
     const val ERROR = "fehler"
-    const val VERSCHLOSSEN = "verschlossen"
-    const val TIPP = "tipp"
+    const val LOCKED = "verschlossen"
+    const val TAP = "tipp"
     const val DIALOG = "dialog"
-    const val NEBEL = "nebel"
-    const val HEBEL = "hebel"
-    const val TECHNIK = "technik"
+    const val FOG = "nebel"
+    const val LEVER = "hebel"
+    const val TECH = "technik"
 
-    val ALLE = listOf(PICKUP, DOOR, CRAFT, SUCCESS, ERROR, VERSCHLOSSEN, TIPP, DIALOG, NEBEL, HEBEL, TECHNIK)
+    val ALL = listOf(PICKUP, DOOR, CRAFT, SUCCESS, ERROR, LOCKED, TAP, DIALOG, FOG, LEVER, TECH)
 
     private val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "Sfx").apply { isDaemon = true } }
 
-    // Nur auf [thread] benutzt. Die Zahl gleichzeitig offener Tracks ist systemweit knapp.
+    // Used only on [thread]. The number of tracks open at the same time is scarce system-wide.
     private val pcm = HashMap<String, ShortArray>()
     private val tracks = object : LinkedHashMap<String, AudioTrack>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<String, AudioTrack>): Boolean {
@@ -42,47 +42,47 @@ object Sfx {
             return true
         }
     }
-    private var schrittNr = 0
+    private var stepNo = 0
 
-    fun play(context: Context, name: String) = spielen(context, name, 1f)
+    fun play(context: Context, name: String) = play(context, name, 1f)
 
-    /** Ein Schritt auf [boden]; aufeinanderfolgende Schritte klingen nie gleich. */
-    fun schritt(context: Context, boden: Boden) {
-        schrittNr++
-        spielen(context, SfxSynth.schritt(boden, schrittNr * 7 % 5), if (schrittNr % 2 == 0) 0.62f else 0.54f)
+    /** A footstep on [floor]; consecutive footsteps never sound the same. */
+    fun footstep(context: Context, floor: Floor) {
+        stepNo++
+        play(context, SfxSynth.footstep(floor, stepNo * 7 % 5), if (stepNo % 2 == 0) 0.62f else 0.54f)
     }
 
-    /** Passendes Geräusch zum Benutzen einer Requisite, oder null. */
-    fun fuer(typ: PropType): String? = when (typ) {
-        PropType.HEBEL, PropType.ROHR -> HEBEL
-        PropType.TERMINAL, PropType.KONSOLE -> TECHNIK
+    /** The matching sound for using a prop, or null. */
+    fun forProp(type: PropType): String? = when (type) {
+        PropType.HEBEL, PropType.ROHR -> LEVER
+        PropType.TERMINAL, PropType.KONSOLE -> TECH
         PropType.KISTE, PropType.TRUHE, PropType.REGAL -> DOOR
         else -> null
     }
 
-    /** Rechnet alle Clips im Voraus, damit der erste Einsatz ohne Verzögerung kommt. */
-    fun vorbereiten() {
-        ALLE.forEach { name -> thread.execute { daten(name) } }
+    /** Renders all clips in advance, so that the first use comes without delay. */
+    fun prepare() {
+        ALL.forEach { name -> thread.execute { data(name) } }
     }
 
-    private fun daten(name: String): ShortArray? = pcm[name] ?: SfxSynth.render(name)?.also { pcm[name] = it }
+    private fun data(name: String): ShortArray? = pcm[name] ?: SfxSynth.render(name)?.also { pcm[name] = it }
 
-    private fun spielen(context: Context, name: String, staerke: Float) {
+    private fun play(context: Context, name: String, gain: Float) {
         if (!AppSettings.isSfxEnabled(context)) return
-        val laut = AppSettings.sfxVolume(context) * staerke
-        if (laut <= 0f) return
+        val level = AppSettings.sfxVolume(context) * gain
+        if (level <= 0f) return
         thread.execute {
             runCatching {
-                val daten = daten(name) ?: return@runCatching
-                val alt = tracks[name]
-                val track = if (alt != null) alt.also { it.stop(); it.reloadStaticData() } else neuerTrack(daten).also { tracks[name] = it }
-                track.setVolume(laut)
+                val data = data(name) ?: return@runCatching
+                val old = tracks[name]
+                val track = if (old != null) old.also { it.stop(); it.reloadStaticData() } else newTrack(data).also { tracks[name] = it }
+                track.setVolume(level)
                 track.play()
             }.onFailure { tracks.remove(name)?.let { t -> runCatching { t.release() } } }
         }
     }
 
-    private fun neuerTrack(pcm: ShortArray): AudioTrack {
+    private fun newTrack(pcm: ShortArray): AudioTrack {
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -92,7 +92,7 @@ object Sfx {
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setSampleRate(Klang.RATE)
+                    .setSampleRate(SoundKit.RATE)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .build(),

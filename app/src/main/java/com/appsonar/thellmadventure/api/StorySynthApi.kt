@@ -3,7 +3,7 @@ package com.appsonar.thellmadventure.api
 import android.content.Context
 import android.util.Log
 import com.appsonar.thellmadventure.data.GameSave
-import com.appsonar.thellmadventure.gen.AntwortLeser
+import com.appsonar.thellmadventure.gen.ResponseReader
 import com.appsonar.thellmadventure.gen.ContentValidator
 import com.appsonar.thellmadventure.world.Building
 import com.appsonar.thellmadventure.world.BuildingStyle
@@ -20,19 +20,19 @@ import com.appsonar.thellmadventure.world.WorldState
 import org.json.JSONObject
 
 /**
- * Die Story-Synthese beim Spielstart: EIN Aufruf verwandelt Basis-Story +
- * verdeckte Intake-Antworten in eine neue Geschichte — Titel, Prämisse,
- * geheimes Zielobjekt, Spieler-Aussehen, Startinventar und das Startgebiet
- * (die erste Außenparzelle samt mindestens einem Gebäude). Die Geschichte
- * ist danach für die ganze Session fixiert.
+ * The story synthesis at game start: ONE call turns the base story + hidden
+ * intake answers into a new story – title, premise, secret goal item,
+ * player appearance, starting inventory and the starting area (the first
+ * outdoor parcel with at least one building). The story is then fixed for
+ * the whole session.
  *
- * Das Zielobjekt wird zunächst „versteckt" gehalten und erst von einer
- * späteren Generierung in der Welt platziert (Parcel-/RoomGenApi) — so
- * bleibt das Ziel maschinell prüfbar, ohne im Startgebiet zu liegen.
+ * The goal item is first held as "versteckt" (hidden) and only placed in the
+ * world by a later generation (Parcel-/RoomGenApi) – this keeps the goal
+ * machine-checkable without it lying in the starting area.
  */
 object StorySynthApi {
 
-    fun synthesize(context: Context, basis: Frame.BaseStory, tags: List<String>): GameSave {
+    fun synthesize(context: Context, base: Frame.BaseStory, tags: List<String>): GameSave {
         val system = buildString {
             appendLine(
                 "Du bist der Spielleiter eines deutschsprachigen, prozeduralen Adventures. " +
@@ -40,11 +40,11 @@ object StorySynthApi {
                     "des Spielers. Antworte NUR mit einem JSON-Objekt nach dem vereinbarten Schema, " +
                     "ohne Erklärtext."
             )
-            appendLine(Frame.katalogText())
+            appendLine(Frame.catalogText())
         }
         val user = buildString {
-            appendLine("BASIS-STORY: ${basis.titel} — ${basis.settingKarte}")
-            appendLine("MOTIV-SUBSET (mische 1-2 davon ein): ${basis.motive.joinToString("; ")}")
+            appendLine("BASIS-STORY: ${base.title} — ${base.settingCard}")
+            appendLine("MOTIV-SUBSET (mische 1-2 davon ein): ${base.motifs.joinToString("; ")}")
             appendLine("NEIGUNGEN DES SPIELERS (aus verdeckten Fragen): ${tags.joinToString(", ")}")
             appendLine()
             appendLine("Erschaffe:")
@@ -56,120 +56,120 @@ object StorySynthApi {
             appendLine("- spielerAussehen: Aussehen der Spielfigur aus dem Katalog")
             appendLine("- startInventar: 0-2 Gegenstände, die der Spieler zu Beginn trägt")
             appendLine(
-                "- startgebiet: die erste Außenparzelle (gelaende = ${Limits.PARZELLE} Zeilen à " +
-                    "${Limits.PARZELLE} Zeichen: g Gras, w Weg, s Sand, e Erde, b Blumen, ~ Wasser, f Fels; " +
-                    "Zeile 1 = Nordkante). Setze 1-${Limits.MAX_GEBAEUDE} Gebäude (Grundriss 2-3 × 2-3, " +
+                "- startgebiet: die erste Außenparzelle (gelaende = ${Limits.PARCEL} Zeilen à " +
+                    "${Limits.PARCEL} Zeichen: g Gras, w Weg, s Sand, e Erde, b Blumen, ~ Wasser, f Fels; " +
+                    "Zeile 1 = Nordkante). Setze 1-${Limits.MAX_BUILDINGS} Gebäude (Grundriss 2-3 × 2-3, " +
                     "Tür an der Südseite) — ihr Inneres entsteht erst beim Betreten."
             )
             append("Kacheln (tx,ty) sind lokal und beginnen bei 0. Alles auf Deutsch.")
         }
 
         val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, user))
-        // 8192: Das Startgebiet (12 Geländezeilen, Gebäude, Requisiten) ist die
-        // größte Einzelantwort des Spiels — 4096 wäre knapp.
-        val schema = Schemas.storySynthese()
+        // 8192: the starting area (12 terrain rows, buildings, props) is the
+        // largest single answer of the game – 4096 would be tight.
+        val schema = Schemas.storySynthesis()
         val raw = LlmClient.chat(context, system, turns, maxTokens = 8192, schema = schema)
-        val fehler = try {
-            return build(LlmClient.extractJson(raw), basis)
+        val error = try {
+            return build(LlmClient.extractJson(raw), base)
         } catch (e: Exception) {
             e
         }
-        // Ein Wiederholungsversuch mit Fehler-Feedback.
-        Log.w(TAG, "Erste Story-Antwort unbrauchbar (${fehler.message})")
+        // One retry with error feedback.
+        Log.w(TAG, "Erste Story-Antwort unbrauchbar (${error.message})")
         val retryTurns = turns +
             LlmClient.Turn(LlmClient.Turn.ROLE_ASSISTANT, raw) +
             LlmClient.Turn(
                 LlmClient.Turn.ROLE_USER,
-                "Deine Antwort war ungültig (${fehler.message}). Antworte erneut, exakt nach Schema, nur JSON.",
+                "Deine Antwort war ungültig (${error.message}). Antworte erneut, exakt nach Schema, nur JSON.",
             )
         return try {
             val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 8192, schema = schema)
-            build(LlmClient.extractJson(raw2), basis, zielErsatz = true)
+            build(LlmClient.extractJson(raw2), base, goalFallback = true)
         } catch (e: Exception) {
-            // Beide Antworten sind bezahlt: Fehlte der ersten nur das Ziel,
-            // spielt sie sich mit einem Ersatz — besser als gar keine Geschichte.
-            runCatching { build(LlmClient.extractJson(raw), basis, zielErsatz = true) }.getOrNull()
-                ?: throw mitSchemaHinweis(context, schema, e)
+            // Both answers are paid for: if the first one only lacked the goal,
+            // it plays with a substitute – better than no story at all.
+            runCatching { build(LlmClient.extractJson(raw), base, goalFallback = true) }.getOrNull()
+                ?: throw withSchemaHint(context, schema, e)
         }
     }
 
-    /** Ergänzt Inhaltsfehler um den Grund, falls ohne erzwungenes Schema gefragt wurde. */
-    private fun mitSchemaHinweis(context: Context, schema: JSONObject, fehler: Exception): Exception {
-        if (fehler !is ContentValidator.ValidationException) return fehler
-        val grund = LlmClient.ablehnungsgrund(context, schema) ?: return fehler
-        return ContentValidator.ValidationException("${fehler.message}; Schema abgelehnt: ${grund.take(120)}")
+    /** Adds the reason to content errors if the request was made without an enforced schema. */
+    private fun withSchemaHint(context: Context, schema: JSONObject, error: Exception): Exception {
+        if (error !is ContentValidator.ValidationException) return error
+        val reason = LlmClient.rejectionReason(context, schema) ?: return error
+        return ContentValidator.ValidationException("${error.message}; Schema abgelehnt: ${reason.take(120)}")
     }
 
     /**
-     * Baut die Welt aus der Antwort. [zielErsatz] = true erfindet ein fehlendes
-     * Zielobjekt, statt die Antwort zu verwerfen.
+     * Builds the world from the answer. [goalFallback] = true invents a missing
+     * goal item instead of discarding the answer.
      */
-    private fun build(antwort: JSONObject, basis: Frame.BaseStory, zielErsatz: Boolean = false): GameSave {
-        val json = AntwortLeser.auspacken(antwort, "startgebiet")
-        val gebietJson = AntwortLeser.feld(json, "startgebiet") as? JSONObject
+    private fun build(response: JSONObject, base: Frame.BaseStory, goalFallback: Boolean = false): GameSave {
+        val json = ResponseReader.unwrap(response, "startgebiet")
+        val areaJson = ResponseReader.field(json, "startgebiet") as? JSONObject
             ?: throw ContentValidator.ValidationException(
-                "Feld 'startgebiet' fehlt, erhalten: ${AntwortLeser.felder(antwort)}"
+                "Feld 'startgebiet' fehlt, erhalten: ${ResponseReader.fields(response)}"
             )
 
         val world = WorldState()
         world.outdoor = OutdoorMap()
 
-        val zielItem = AntwortLeser.item(AntwortLeser.feld(json, "zielItem", "zielObjekt", "zielGegenstand"), world)
-            ?: (if (zielErsatz) AntwortLeser.item(ERSATZ_ZIEL, world) else null)
+        val goalItem = ResponseReader.item(ResponseReader.field(json, "zielItem", "zielObjekt", "zielGegenstand"), world)
+            ?: (if (goalFallback) ResponseReader.item(FALLBACK_GOAL, world) else null)
             ?: throw ContentValidator.ValidationException(
-                "Feld 'zielItem' fehlt oder hat keinen Namen, erhalten: ${AntwortLeser.felder(json)}"
+                "Feld 'zielItem' fehlt oder hat keinen Namen, erhalten: ${ResponseReader.fields(json)}"
             )
-        zielItem.holder = HOLDER_HIDDEN
-        world.addItem(zielItem)
+        goalItem.holder = HOLDER_HIDDEN
+        world.addItem(goalItem)
 
-        // buildParcel trägt die Parzelle samt Gebäuden/NPCs/Items selbst ein.
-        val start = ContentValidator.buildParcel(gebietJson, world, gx = 0, gy = 0)
-        // Mindestens ein Gebäude — der Raum-Flow muss erreichbar bleiben.
+        // buildParcel registers the parcel with its buildings/NPCs/items itself.
+        val start = ContentValidator.buildParcel(areaJson, world, gx = 0, gy = 0)
+        // At least one building – the room flow must stay reachable.
         if (start.buildingIds.isEmpty()) {
             createFallbackHut(world, start)
         }
 
-        // Startinventar (max 2)
+        // Starting inventory (max 2)
         json.optJSONArray("startInventar")?.let { arr ->
             for (i in 0 until minOf(arr.length(), 2)) {
-                AntwortLeser.item(arr.opt(i), world)?.let { item ->
+                ResponseReader.item(arr.opt(i), world)?.let { item ->
                     item.holder = Item.HOLDER_INVENTORY
                     world.addItem(item)
                 }
             }
         }
 
-        val titel = json.optString("titel").ifBlank { basis.titel }.take(60)
+        val title = json.optString("titel").ifBlank { base.title }.take(60)
         world.story = Story(
-            titel = titel,
-            praemisse = json.optString("praemisse").take(600),
-            ton = json.optString("ton").take(40),
-            geheimesZiel = SecretGoal(
-                typ = GoalType.BESITZE_ITEM,
-                zielId = zielItem.id,
-                umschreibung = json.optString("zielUmschreibung").take(200),
+            title = title,
+            premise = json.optString("praemisse").take(600),
+            tone = json.optString("ton").take(40),
+            secretGoal = SecretGoal(
+                type = GoalType.BESITZE_ITEM,
+                goalId = goalItem.id,
+                paraphrase = json.optString("zielUmschreibung").take(200),
             ),
-            basisStory = basis.id,
+            baseStory = base.id,
         )
-        world.addFact("Geschichte „$titel“ beginnt in ${start.id} ${start.name}")
+        world.addFact("Geschichte „$title“ beginnt in ${start.id} ${start.name}")
 
-        // Startposition: eine freie, begehbare Kachel nahe der Parzellenmitte
+        // Start position: a free, walkable tile near the parcel centre
         val startTile = findStartTile(world, start)
 
         return GameSave(
-            name = titel,
+            name = title,
             world = world,
-            roomId = GameSave.ORT_DRAUSSEN,
+            roomId = GameSave.PLACE_OUTDOORS,
             ptx = startTile.first,
             pty = startTile.second,
             playerLook = ContentValidator.buildLook(json.optJSONObject("spielerAussehen")),
         )
     }
 
-    /** Notfall-Hütte, falls die KI keine Gebäude gesetzt hat (zentral, mit Rand). */
+    /** Emergency hut in case the AI placed no buildings (central, with a margin). */
     private fun createFallbackHut(world: WorldState, parcel: Parcel) {
         val outdoor = world.outdoor ?: return
-        val g = Limits.PARZELLE
+        val g = Limits.PARCEL
         val hut = Building(
             id = world.nextId("b"),
             name = "Windschiefe Hütte",
@@ -177,9 +177,9 @@ object StorySynthApi {
             ty = parcel.originTy() + g / 2 - 2,
             w = 2,
             h = 2,
-            stil = BuildingStyle.HUETTE,
+            style = BuildingStyle.HUETTE,
         )
-        // Grundriss und Eingang freiräumen (Requisiten weichen, Gelände wird Gras)
+        // Clear the footprint and entrance (props give way, terrain becomes grass)
         parcel.props.removeAll { p -> hut.covers(p.tx, p.ty) || hut.doorTile() == p.tx to p.ty }
         for (y in hut.ty until hut.ty + hut.h) {
             for (x in hut.tx until hut.tx + hut.w) {
@@ -192,20 +192,20 @@ object StorySynthApi {
         parcel.buildingIds.add(hut.id)
     }
 
-    /** Begehbare Kachel nahe der Parzellenmitte (nicht auf einer Gebäudetür). */
+    /** Walkable tile near the parcel centre (not on a building door). */
     private fun findStartTile(world: WorldState, parcel: Parcel): Pair<Int, Int> {
         val outdoor = world.outdoor
-        val g = Limits.PARZELLE
+        val g = Limits.PARCEL
         val cx = parcel.originTx() + g / 2
         val cy = parcel.originTy() + g / 2
-        fun geeignet(tx: Int, ty: Int): Boolean =
+        fun suitable(tx: Int, ty: Int): Boolean =
             outdoor != null && outdoor.walkable(tx, ty) &&
                 outdoor.buildingDoorAt(tx, ty) == null
-        if (geeignet(cx, cy)) return cx to cy
+        if (suitable(cx, cy)) return cx to cy
         for (r in 1..g) {
             for (ty in (cy - r)..(cy + r)) {
                 for (tx in (cx - r)..(cx + r)) {
-                    if (geeignet(tx, ty)) return tx to ty
+                    if (suitable(tx, ty)) return tx to ty
                 }
             }
         }
@@ -214,9 +214,9 @@ object StorySynthApi {
 
     private const val TAG = "LlmAdventure"
 
-    /** Zielobjekt, falls die KI auch auf Nachfrage keines nennt („Name: Beschreibung"). */
-    private const val ERSATZ_ZIEL = "Das verschollene Kleinod: Niemand weiß, wie es aussieht. Du wirst es erkennen."
+    /** Goal item in case the AI names none even when asked again ("name: description"). */
+    private const val FALLBACK_GOAL = "Das verschollene Kleinod: Niemand weiß, wie es aussieht. Du wirst es erkennen."
 
-    /** Holder-Wert des noch nicht platzierten Zielobjekts. */
+    /** Holder value of the goal item that has not been placed yet. */
     const val HOLDER_HIDDEN = "versteckt"
 }

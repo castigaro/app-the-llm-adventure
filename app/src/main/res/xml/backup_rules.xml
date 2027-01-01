@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Auto-Backup (bis API 30): Die API-Keys liegen im Klartext in diesen Prefs
-     (ProviderSettings aus android-apps-common) und gehören nicht ins
-     Cloud-Backup. Alle übrigen App-Daten bleiben gesichert. -->
+<!-- Auto backup (up to API 30): the API keys are stored in plain text in these
+     prefs (ProviderSettings from android-apps-common) and do not belong in the
+     cloud backup. All other app data stays backed up. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="settings.xml" />
 </full-backup-content>

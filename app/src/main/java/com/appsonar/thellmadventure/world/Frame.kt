@@ -1,11 +1,11 @@
 package com.appsonar.thellmadventure.world
 
 /**
- * Der feste RAHMEN des Spiels: die drei Basis-Storys mit ihren verdeckten
- * Intake-Fragen. Die Fragen sind als In-Fiction-Momente getarnt — der
- * Spieler merkt nicht, dass er gerade seine Geschichte konfiguriert.
- * Die Antwort-Tags fließen in die Story-Synthese ein und mischen aus dem
- * Motiv-Subset eine neue Geschichte, die für die Session fixiert wird.
+ * The fixed FRAME of the game: the three base stories with their hidden
+ * intake questions. The questions are disguised as in-fiction moments – the
+ * player does not notice that they are configuring their story right now.
+ * The answer tags feed into the story synthesis and mix a new story from the
+ * motif subset, which is then fixed for the session.
  */
 object Frame {
 
@@ -15,24 +15,24 @@ object Frame {
 
     class BaseStory(
         val id: String,
-        val titel: String,
-        val untertitel: String,
-        /** Setting-Karte für den Synthese-Prompt. */
-        val settingKarte: String,
-        /** Motiv-Subset („Teilstories"), aus dem die Synthese mischt. */
-        val motive: List<String>,
+        val title: String,
+        val subtitle: String,
+        /** Setting card for the synthesis prompt. */
+        val settingCard: String,
+        /** Motif subset ("partial stories") the synthesis mixes from. */
+        val motifs: List<String>,
         val intake: List<IntakeQuestion>,
     )
 
-    val BASIS_STORYS: List<BaseStory> = listOf(
+    val BASE_STORIES: List<BaseStory> = listOf(
         BaseStory(
             id = "pirateninsel",
-            titel = "Pirateninsel",
-            untertitel = "Gestrandet zwischen Palmen, Wracks und alten Flüchen.",
-            settingKarte = "Eine abgelegene Pirateninsel: Strände, Dschungel, Schmugglerhöhlen, " +
+            title = "Pirateninsel",
+            subtitle = "Gestrandet zwischen Palmen, Wracks und alten Flüchen.",
+            settingCard = "Eine abgelegene Pirateninsel: Strände, Dschungel, Schmugglerhöhlen, " +
                 "ein halb versunkenes Wrack. Salz, Teer und Geheimnisse in der Luft. " +
                 "Technik-Level: Segelzeit. Stimmung zwischen Abenteuer und leiser Melancholie.",
-            motive = listOf(
+            motifs = listOf(
                 "eine Meuterei, die nie aufgeklärt wurde",
                 "eine Karte, die sich selbst verändert",
                 "ein Seeungeheuer, das Angst vor etwas hat",
@@ -68,12 +68,12 @@ object Frame {
         ),
         BaseStory(
             id = "mondstation",
-            titel = "Mondstation",
-            untertitel = "Allein erwacht in einer stillen Station über der Erde.",
-            settingKarte = "Eine Forschungsstation auf dem Mond: Korridore, Labore, Hydroponik, " +
+            title = "Mondstation",
+            subtitle = "Allein erwacht in einer stillen Station über der Erde.",
+            settingCard = "Eine Forschungsstation auf dem Mond: Korridore, Labore, Hydroponik, " +
                 "ein Funkraum mit toten Lampen. Draußen Staub und Sterne. " +
                 "Technik-Level: nahe Zukunft. Stimmung zwischen Staunen und sanfter Unruhe.",
-            motive = listOf(
+            motifs = listOf(
                 "eine KI, die höflich lügt",
                 "ein Gewächshaus, das nachts wächst",
                 "eine Crew, die nie eingecheckt hat",
@@ -109,12 +109,12 @@ object Frame {
         ),
         BaseStory(
             id = "hochhaus",
-            titel = "Hochhaus",
-            untertitel = "Ein Haus ohne oberstes Stockwerk. Du kennst nur deins.",
-            settingKarte = "Ein endloses Hochhaus: Flure mit Zeitungsstapeln, ein launischer " +
+            title = "Hochhaus",
+            subtitle = "Ein Haus ohne oberstes Stockwerk. Du kennst nur deins.",
+            settingCard = "Ein endloses Hochhaus: Flure mit Zeitungsstapeln, ein launischer " +
                 "Aufzug, Türen mit Nummern, die nicht zählen wollen. " +
                 "Technik-Level: Gegenwart mit Rissen. Stimmung: Alltagsmagie, leicht unheimlich, warmherzig.",
-            motive = listOf(
+            motifs = listOf(
                 "ein Stockwerk, das nur dienstags existiert",
                 "eine Hausverwaltung, die niemand je sah",
                 "Briefe, die vor dem Absender ankommen",
@@ -151,10 +151,10 @@ object Frame {
     )
 
     fun baseStory(id: String): BaseStory =
-        BASIS_STORYS.firstOrNull { it.id == id } ?: BASIS_STORYS.first()
+        BASE_STORIES.firstOrNull { it.id == id } ?: BASE_STORIES.first()
 
-    /** Katalog-Beschreibung für die System-Prompts (was die KI wählen darf). */
-    fun katalogText(): String = buildString {
+    /** Catalog description for the system prompts (what the AI may choose). */
+    fun catalogText(): String = buildString {
         appendLine("KATALOG (nur daraus wählen, Werte kleingeschrieben):")
         appendLine("Requisiten-Typen: " + PropType.values().joinToString(", ") { it.name.lowercase() })
         appendLine("Paletten: " + Palette.values().joinToString(", ") { it.name.lowercase() })
@@ -169,10 +169,10 @@ object Frame {
         appendLine("Zustände: " + PROP_STATES.joinToString(", "))
         appendLine("Farb-Slots: 0..7, Wände: n, o, s, w")
         append(
-            "Raumgröße ${Limits.MIN_RAUM_W}..${Limits.MAX_RAUM_W} × " +
-                "${Limits.MIN_RAUM_H}..${Limits.MAX_RAUM_H} Kacheln, " +
+            "Raumgröße ${Limits.MIN_ROOM_W}..${Limits.MAX_ROOM_W} × " +
+                "${Limits.MIN_ROOM_H}..${Limits.MAX_ROOM_H} Kacheln, " +
                 "max ${Limits.MAX_PROPS} Requisiten, max ${Limits.MAX_NPCS} Figuren, " +
-                "${Limits.MIN_TUEREN}..${Limits.MAX_TUEREN} Türen je Raum."
+                "${Limits.MIN_DOORS}..${Limits.MAX_DOORS} Türen je Raum."
         )
     }
 }

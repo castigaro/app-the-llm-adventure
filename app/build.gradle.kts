@@ -15,8 +15,8 @@ android {
         versionName = "0.5.0"
     }
 
-    // Keystore und Passwort kommen aus GitHub-Secrets (siehe CI-Workflow).
-    // Ohne beides wird die Release-Variante unsigniert gebaut.
+    // Keystore and password come from GitHub secrets (see the CI workflow).
+    // Without both, the release variant is built unsigned.
     val releaseKeystore = rootProject.file("keystore/release.jks")
     val releaseStorePassword = project.findProperty("RELEASE_STORE_PASSWORD") as String?
 

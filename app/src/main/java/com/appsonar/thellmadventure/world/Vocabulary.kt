@@ -1,18 +1,18 @@
 package com.appsonar.thellmadventure.world
 
 /**
- * Das FESTE Vokabular des Spiels — der Katalog, aus dem die KI wählen darf.
- * Alles außerhalb dieser Enums wird vom ContentValidator verworfen. Das ist
- * die eine Hälfte des Sicherheitsmodells (die andere ist die Effekt-Whitelist):
- * Die KI kann Inhalte ERSCHAFFEN, aber nur aus bekannten Bausteinen.
+ * The FIXED vocabulary of the game – the catalog the AI may choose from.
+ * Anything outside these enums is discarded by the ContentValidator. This is
+ * one half of the security model (the other is the effect whitelist):
+ * the AI can CREATE content, but only from known building blocks.
  */
 
-/** Wandseiten eines Raums (Norden/Osten/Süden/Westen). */
+/** Wall sides of a room (north/east/south/west). */
 enum class Wall { N, O, S, W }
 
 /**
- * Farbstimmung eines Raums. Jede Palette liefert alle Töne, die der Renderer
- * braucht — die KI wählt nur den Namen.
+ * Color mood of a room. Each palette supplies all tones the renderer
+ * needs – the AI only chooses the name.
  */
 enum class Palette(
     val bgTop: Int, val bgBottom: Int,
@@ -31,8 +31,8 @@ enum class Palette(
 }
 
 /**
- * Requisiten-Typen. Der PropPainter kennt für jeden Typ eine eigene
- * prozedurale Silhouette — es gibt keine Bild-Assets.
+ * Prop types. The PropPainter knows a separate procedural silhouette
+ * for each type – there are no image assets.
  */
 enum class PropType {
     KISTE, TRUHE, FASS, REGAL, TISCH, STUHL, BETT, OFEN, KAMIN,
@@ -41,15 +41,15 @@ enum class PropType {
     ALTAR, ANKER, SEIL, LEITER, UHR,
 }
 
-/** Erlaubte Zustands-Schlüssel an Requisiten. */
+/** Allowed state keys on props. */
 val PROP_STATES = setOf("offen", "an", "kaputt", "verschlossen")
 
 /**
- * Geländearten der Außenwelt. [zeichen] ist das Kürzel im Zeilenformat der
- * KI-Antworten (12 Zeilen à 12 Zeichen); [farbeA]/[farbeB] sind die beiden
- * Bodentöne des Renderers (Schachbrett-Variation wie bei Raumböden).
+ * Terrain types of the outdoor world. [symbol] is the code in the row format
+ * of the AI responses (12 rows of 12 characters); [colorA]/[colorB] are the
+ * two ground tones of the renderer (checkerboard variation as with room floors).
  */
-enum class Terrain(val zeichen: Char, val begehbar: Boolean, val farbeA: Int, val farbeB: Int) {
+enum class Terrain(val symbol: Char, val walkable: Boolean, val colorA: Int, val colorB: Int) {
     GRAS('g', true, 0xFF3E8E4A.toInt(), 0xFF35803F.toInt()),
     WEG('w', true, 0xFFB89A64.toInt(), 0xFFAA8C58.toInt()),
     SAND('s', true, 0xFFE8D2A0.toInt(), 0xFFD8BE88.toInt()),
@@ -60,17 +60,17 @@ enum class Terrain(val zeichen: Char, val begehbar: Boolean, val farbeA: Int, va
     ;
 
     companion object {
-        fun fromZeichen(zeichen: Char?): Terrain? = values().firstOrNull { it.zeichen == zeichen }
+        fun fromSymbol(symbol: Char?): Terrain? = values().firstOrNull { it.symbol == symbol }
     }
 }
 
-/** Baustile für Gebäude auf der Außenkarte. */
+/** Building styles for buildings on the outdoor map. */
 enum class BuildingStyle { HUETTE, HAUS, TURM, SCHEUNE }
 
 /**
- * Icon-Silhouetten für Gegenstände und Fähigkeiten.
- * Alt-Vokabular: neue Icons wählen ein [IconArchetype]; die Form bleibt nur
- * erhalten, damit gespeicherte Spielstände weiter lesbar sind.
+ * Icon silhouettes for items and skills.
+ * Legacy vocabulary: new icons choose an [IconArchetype]; the shape is only
+ * kept so that saved games stay readable.
  */
 enum class IconShape {
     KREIS, RAUTE, FLASCHE, SCHLUESSEL, ZAHNRAD, ROLLE,
@@ -78,9 +78,9 @@ enum class IconShape {
 }
 
 /**
- * Detail-Motive für Gegenstands- und Fähigkeits-Icons. Der IconPainter kennt
- * für jedes Motiv eine eigene ausgearbeitete Vektorzeichnung (Stil-Vorbild:
- * Kap Krakenzahns ItemIconPainter) — die KI wählt nur das passendste Motiv.
+ * Detail motifs for item and skill icons. The IconPainter knows a separate,
+ * elaborate vector drawing for each motif (style model: Kap Krakenzahn's
+ * ItemIconPainter) – the AI only chooses the best-fitting motif.
  */
 enum class IconArchetype {
     SCHLUESSEL, FLASCHE, BUCH, SCHRIFTROLLE, WERKZEUG, KLINGE, FACKEL,
@@ -89,8 +89,8 @@ enum class IconArchetype {
     SPIEGEL, GLOCKE, STEIN, WUERFEL,
 }
 
-/** Material eines Icons — bestimmt die Grundfarb-Rampe des Motivs. */
-enum class IconMaterial(val grund: Int) {
+/** Material of an icon – determines the base color ramp of the motif. */
+enum class IconMaterial(val base: Int) {
     HOLZ(0xFF8A5A34.toInt()),
     EISEN(0xFF6E7B8A.toInt()),
     MESSING(0xFFC9973C.toInt()),
@@ -101,16 +101,16 @@ enum class IconMaterial(val grund: Int) {
     KNOCHEN(0xFFE8E0CC.toInt()),
 }
 
-/** Körperformen für Figuren (Spieler und NPCs). */
+/** Body shapes for figures (player and NPCs). */
 enum class BodyShape { TRAPEZ, ROBE, BREIT, SCHLANK, RUND, KANTIG }
 
-/** Kopfbedeckungen für Figuren. */
+/** Headgear for figures. */
 enum class Headgear { KEINE, HUT, KAPUZE, HELM, KRONE, ANTENNE }
 
-/** Klangfarben für generierte Melodien. */
+/** Timbres for generated melodies. */
 enum class Timbre { WEICH, GLOCKE, ZUPF, ORGEL }
 
-/** Akkorde mit festen Frequenzen (Muster aus Kap-Krakenzahns Music.kt). */
+/** Chords with fixed frequencies (pattern from Kap-Krakenzahn's Music.kt). */
 enum class Chord(val freqs: DoubleArray) {
     C(doubleArrayOf(261.63, 329.63, 392.00)),
     DM(doubleArrayOf(293.66, 349.23, 440.00)),
@@ -120,44 +120,44 @@ enum class Chord(val freqs: DoubleArray) {
     AM(doubleArrayOf(220.00, 261.63, 329.63)),
 }
 
-/** Maschinell prüfbare Typen des geheimen Ziels. */
+/** Machine-checkable types of the secret goal. */
 enum class GoalType { BESITZE_ITEM, ERREICHE_RAUM, ZUSTAND_GESETZT }
 
-/** Feste Farbpalette für Figuren und Icons (Index = "Farb-Slot"). */
+/** Fixed color palette for figures and icons (index = "color slot"). */
 val SLOT_COLORS = intArrayOf(
-    0xFF9C2B2B.toInt(), // Rot
-    0xFF2E5A9C.toInt(), // Blau
-    0xFF2F7D46.toInt(), // Grün
+    0xFF9C2B2B.toInt(), // Red
+    0xFF2E5A9C.toInt(), // Blue
+    0xFF2F7D46.toInt(), // Green
     0xFFE0A73C.toInt(), // Gold
-    0xFF6E4A8A.toInt(), // Violett
-    0xFF1C6E8C.toInt(), // Petrol
-    0xFF8A5A34.toInt(), // Braun
-    0xFF6E7B8A.toInt(), // Grau
+    0xFF6E4A8A.toInt(), // Violet
+    0xFF1C6E8C.toInt(), // Teal
+    0xFF8A5A34.toInt(), // Brown
+    0xFF6E7B8A.toInt(), // Gray
 )
 
-/** Grundregeln des Rahmens — was maximal möglich ist. */
+/** Basic rules of the frame – the maximum of what is possible. */
 object Limits {
-    /** Soft-Cap über Parzellen UND Innenräume (Wachstums-Hinweis, kein Stopp). */
-    const val MAX_ORTE = 24
-    /** Das Zielobjekt darf frühestens ab so vielen Orten versteckt werden. */
-    const val ZIEL_MIN_ORTE = 6
-    const val MIN_RAUM_W = 6
-    const val MAX_RAUM_W = 16
-    const val MIN_RAUM_H = 4
-    const val MAX_RAUM_H = 12
+    /** Soft cap across parcels AND interiors (growth hint, not a stop). */
+    const val MAX_PLACES = 24
+    /** The goal object may be hidden only once at least this many places exist. */
+    const val GOAL_MIN_PLACES = 6
+    const val MIN_ROOM_W = 6
+    const val MAX_ROOM_W = 16
+    const val MIN_ROOM_H = 4
+    const val MAX_ROOM_H = 12
     const val MAX_PROPS = 12
     const val MAX_NPCS = 2
-    const val MIN_TUEREN = 1
-    const val MAX_TUEREN = 4
-    const val MAX_INVENTAR = 12
-    const val MAX_FAKTEN_DIGEST = 20
+    const val MIN_DOORS = 1
+    const val MAX_DOORS = 4
+    const val MAX_INVENTORY = 12
+    const val MAX_FACTS_DIGEST = 20
 
-    // Außenwelt
-    /** Kantenlänge einer Parzelle in Kacheln. */
-    const val PARZELLE = 12
-    const val MAX_GEBAEUDE = 3
-    const val MAX_PROPS_PARZELLE = 14
-    const val MAX_NPCS_PARZELLE = 2
-    /** Mindestanteil begehbarer Kacheln je Parzelle (kein Wasser-Labyrinth). */
-    const val MIN_BEGEHBAR_ANTEIL = 0.55f
+    // Outdoor world
+    /** Edge length of a parcel in tiles. */
+    const val PARCEL = 12
+    const val MAX_BUILDINGS = 3
+    const val MAX_PROPS_PARCEL = 14
+    const val MAX_NPCS_PARCEL = 2
+    /** Minimum share of walkable tiles per parcel (no water maze). */
+    const val MIN_WALKABLE_SHARE = 0.55f
 }

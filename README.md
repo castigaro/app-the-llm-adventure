@@ -73,8 +73,8 @@ ViewBinding). Bindet `:common` über `../android-apps-common/android` ein
 per OkHttp direkt gegen die Anthropic- (Messages API) bzw. OpenAI-Endpunkte,
 mit optionalen Structured Outputs und tolerantem JSON-Parser als Rückfall:
 Lehnt ein Modell das Schema ab, steht es ausgeschrieben im Prompt. Lange
-KI-Anfragen laufen unabhängig vom Bildschirm weiter (`StoryWeber`,
-Vordergrund-Dienst `KiDienst`) — Drehen und Minimieren brechen nichts ab.
+KI-Anfragen laufen unabhängig vom Bildschirm weiter (`StoryWeaver`,
+Vordergrund-Dienst `AiService`) — Drehen und Minimieren brechen nichts ab.
 
 ### Tests
 

@@ -14,110 +14,110 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-// Robolectric liefert die echte org.json-Implementierung für JVM-Tests.
+// Robolectric provides the real org.json implementation for JVM tests.
 @RunWith(RobolectricTestRunner::class)
 class GameSaveTest {
 
     @Test
-    fun `Spielstand uebersteht JSON-Roundtrip verlustfrei`() {
+    fun `save game survives a JSON round trip without loss`() {
         val original = DemoWorld.newSave("Testwelt")
         original.world.story = Story(
-            titel = "Das Echo der Halle",
-            praemisse = "Jemand hat das Licht angelassen.",
-            ton = "melancholisch",
-            geheimesZiel = SecretGoal(GoalType.BESITZE_ITEM, "i1", umschreibung = "Der Schlüssel."),
-            basisStory = "mondstation",
+            title = "Das Echo der Halle",
+            premise = "Jemand hat das Licht angelassen.",
+            tone = "melancholisch",
+            secretGoal = SecretGoal(GoalType.BESITZE_ITEM, "i1", paraphrase = "Der Schlüssel."),
+            baseStory = "mondstation",
         )
         original.historyFor("n1").add(DialogMessage(DialogMessage.ROLE_NPC, "Hallo."))
 
-        val geladen = GameSave.fromJson(original.toJson())
+        val loaded = GameSave.fromJson(original.toJson())
 
-        assertEquals(original.id, geladen.id)
-        assertEquals("Testwelt", geladen.name)
-        assertEquals(original.roomId, geladen.roomId)
-        assertEquals(GameSave.VERSION, geladen.version)
-        assertEquals(original.ptx to original.pty, geladen.ptx to geladen.pty)
-        assertEquals(original.world.rooms.keys, geladen.world.rooms.keys)
-        assertEquals(original.world.items.keys, geladen.world.items.keys)
-        assertEquals(original.world.facts, geladen.world.facts)
-        assertEquals("Das Echo der Halle", geladen.world.story?.titel)
-        assertEquals(GoalType.BESITZE_ITEM, geladen.world.story?.geheimesZiel?.typ)
-        assertEquals(1, geladen.historyFor("n1").size)
+        assertEquals(original.id, loaded.id)
+        assertEquals("Testwelt", loaded.name)
+        assertEquals(original.roomId, loaded.roomId)
+        assertEquals(GameSave.VERSION, loaded.version)
+        assertEquals(original.ptx to original.pty, loaded.ptx to loaded.pty)
+        assertEquals(original.world.rooms.keys, loaded.world.rooms.keys)
+        assertEquals(original.world.items.keys, loaded.world.items.keys)
+        assertEquals(original.world.facts, loaded.world.facts)
+        assertEquals("Das Echo der Halle", loaded.world.story?.title)
+        assertEquals(GoalType.BESITZE_ITEM, loaded.world.story?.secretGoal?.type)
+        assertEquals(1, loaded.historyFor("n1").size)
 
-        // Außenkarte: Parzellen, Gelände und Gebäude überstehen den Roundtrip
-        val outdoor = geladen.world.outdoor!!
+        // Outdoor map: parcels, terrain and buildings survive the round trip
+        val outdoor = loaded.world.outdoor!!
         assertEquals(original.world.outdoor!!.parcels.keys, outdoor.parcels.keys)
         assertEquals(original.world.outdoor!!.buildings.keys, outdoor.buildings.keys)
-        val parzelle = outdoor.parcels.values.first()
-        val originalParzelle = original.world.outdoor!!.parcels.values.first()
-        assertTrue(parzelle.terrain.contentEquals(originalParzelle.terrain))
-        assertEquals(originalParzelle.props.size, parzelle.props.size)
+        val parcel = outdoor.parcels.values.first()
+        val originalParcel = original.world.outdoor!!.parcels.values.first()
+        assertTrue(parcel.terrain.contentEquals(originalParcel.terrain))
+        assertEquals(originalParcel.props.size, parcel.props.size)
 
-        val raumId = original.world.rooms.keys.first()
-        val raum = geladen.world.room(raumId)!!
-        val originalRaum = original.world.room(raumId)!!
-        assertEquals(originalRaum.props.size, raum.props.size)
-        assertEquals(originalRaum.doors.size, raum.doors.size)
-        assertEquals(Palette.ROST, raum.palette)
-        // Zustände und Item-Verweise bleiben erhalten (Truhe liegt draußen)
-        val truhe = parzelle.props.first { it.states["verschlossen"] == true }
-        assertNotNull(truhe.itemId)
+        val roomId = original.world.rooms.keys.first()
+        val room = loaded.world.room(roomId)!!
+        val originalRoom = original.world.room(roomId)!!
+        assertEquals(originalRoom.props.size, room.props.size)
+        assertEquals(originalRoom.doors.size, room.doors.size)
+        assertEquals(Palette.ROST, room.palette)
+        // States and item references are kept (the chest is outdoors)
+        val chest = parcel.props.first { it.states["verschlossen"] == true }
+        assertNotNull(chest.itemId)
     }
 
     @Test
-    fun `fehlende Version bedeutet altes Format`() {
+    fun `missing version means the old format`() {
         val json = DemoWorld.newSave("Alt").toJson()
         json.remove("version")
-        val geladen = GameSave.fromJson(json)
-        assertEquals(1, geladen.version)
-        assertTrue(geladen.version < GameSave.VERSION)
+        val loaded = GameSave.fromJson(json)
+        assertEquals(1, loaded.version)
+        assertTrue(loaded.version < GameSave.VERSION)
     }
 
     @Test
-    fun `unbekannte Enum-Namen werden tolerant verworfen`() {
+    fun `unknown enum names are dropped tolerantly`() {
         val save = DemoWorld.newSave("Testwelt")
         val json = save.toJson()
-        val raum = json.getJSONObject("world").getJSONArray("rooms").getJSONObject(0)
-        // Palette kaputt machen → Default; einen Prop-Typ kaputt machen → Prop fliegt raus
-        raum.put("palette", "NEON_PINK")
-        val props = raum.getJSONArray("props")
+        val room = json.getJSONObject("world").getJSONArray("rooms").getJSONObject(0)
+        // Break the palette → default; break a prop type → the prop is dropped
+        room.put("palette", "NEON_PINK")
+        val props = room.getJSONArray("props")
         val propCount = props.length()
         props.getJSONObject(0).put("type", "WARPKERN")
 
-        val geladen = GameSave.fromJson(json)
-        val geladenRaum = geladen.world.rooms.values.first()
+        val loaded = GameSave.fromJson(json)
+        val loadedRoom = loaded.world.rooms.values.first()
 
-        assertEquals(Palette.STAHL, geladenRaum.palette)
-        assertEquals(propCount - 1, geladenRaum.props.size)
+        assertEquals(Palette.STAHL, loadedRoom.palette)
+        assertEquals(propCount - 1, loadedRoom.props.size)
     }
 
     @Test
-    fun `ID-Zaehler bleiben nach Laden eindeutig`() {
+    fun `ID counters stay unique after loading`() {
         val save = DemoWorld.newSave("Testwelt")
-        val vorher = save.world.items.keys.toSet()
-        val geladen = GameSave.fromJson(save.toJson())
-        val neueId = geladen.world.nextId("i")
-        assertTrue("$neueId darf nicht kollidieren", neueId !in vorher)
+        val before = save.world.items.keys.toSet()
+        val loaded = GameSave.fromJson(save.toJson())
+        val newId = loaded.world.nextId("i")
+        assertTrue("$newId darf nicht kollidieren", newId !in before)
     }
 
     @Test
-    fun `cloneAs erzeugt tiefe Kopie mit neuer Id`() {
+    fun `cloneAs creates a deep copy with a new id`() {
         val save = DemoWorld.newSave("Testwelt")
         val clone = save.cloneAs("Sicherung")
         assertTrue(clone.id != save.id)
         assertEquals("Sicherung", clone.name)
         assertEquals(save.version, clone.version)
-        // Tiefe: Änderung am Klon berührt das Original nicht
-        val raumId = save.world.rooms.keys.first()
-        clone.world.room(raumId)!!.props.removeAt(0)
+        // Depth: a change to the clone does not touch the original
+        val roomId = save.world.rooms.keys.first()
+        clone.world.room(roomId)!!.props.removeAt(0)
         assertTrue(
-            clone.world.room(raumId)!!.props.size <
-                save.world.room(raumId)!!.props.size
+            clone.world.room(roomId)!!.props.size <
+                save.world.room(roomId)!!.props.size
         )
     }
 
     @Test
-    fun `Story ohne geheimes Ziel wird verworfen`() {
+    fun `story without a secret goal is discarded`() {
         val json = JSONObject().apply {
             put("titel", "Kaputt")
             put("praemisse", "…")

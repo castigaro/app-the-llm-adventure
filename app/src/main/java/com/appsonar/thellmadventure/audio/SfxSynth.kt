@@ -3,198 +3,198 @@ package com.appsonar.thellmadventure.audio
 import com.appsonar.thellmadventure.world.Palette
 import com.appsonar.thellmadventure.world.Terrain
 
-/** Worauf jemand läuft — bestimmt den Klang der Schritte. */
-enum class Boden {
-    HOLZ, STEIN, METALL, TEPPICH, GRAS, SAND, ERDE, EIS;
+/** What someone walks on – determines the sound of the footsteps. */
+enum class Floor {
+    WOOD, STONE, METAL, CARPET, GRASS, SAND, EARTH, ICE;
 
     companion object {
-        fun imRaum(palette: Palette, aufTeppich: Boolean): Boden = when {
-            aufTeppich -> TEPPICH
-            palette == Palette.STAHL -> METALL
-            palette == Palette.EIS -> EIS
-            palette == Palette.SAND || palette == Palette.MOOS || palette == Palette.NACHT -> STEIN
-            else -> HOLZ
+        fun inRoom(palette: Palette, onCarpet: Boolean): Floor = when {
+            onCarpet -> CARPET
+            palette == Palette.STAHL -> METAL
+            palette == Palette.EIS -> ICE
+            palette == Palette.SAND || palette == Palette.MOOS || palette == Palette.NACHT -> STONE
+            else -> WOOD
         }
 
-        fun draussen(terrain: Terrain?): Boden = when (terrain) {
-            Terrain.WEG, Terrain.ERDE -> ERDE
+        fun outdoors(terrain: Terrain?): Floor = when (terrain) {
+            Terrain.WEG, Terrain.ERDE -> EARTH
             Terrain.SAND -> SAND
-            Terrain.FELS -> STEIN
-            else -> GRAS
+            Terrain.FELS -> STONE
+            else -> GRASS
         }
     }
 }
 
 /**
- * Alle kurzen Geräusche als reine Rechnung ohne Android. Ein Name ergibt
- * immer dasselbe verschränkte Stereo-PCM.
+ * All short sounds as pure computation without Android. A name always
+ * yields the same interleaved stereo PCM.
  */
 object SfxSynth {
 
-    const val SCHRITT_ARTEN = 4
+    const val FOOTSTEP_VARIANTS = 4
 
-    fun schritt(boden: Boden, art: Int): String = "schritt-${boden.name}-${art % SCHRITT_ARTEN}"
+    fun footstep(floor: Floor, kind: Int): String = "schritt-${floor.name}-${kind % FOOTSTEP_VARIANTS}"
 
     fun render(name: String): ShortArray? = when (name) {
-        Sfx.PICKUP -> fund()
-        Sfx.DOOR -> tuer()
-        Sfx.CRAFT -> basteln()
-        Sfx.SUCCESS -> erfolg()
-        Sfx.ERROR -> geht_nicht()
-        Sfx.VERSCHLOSSEN -> verschlossen()
-        Sfx.TIPP -> tipp()
+        Sfx.PICKUP -> pickup()
+        Sfx.DOOR -> door()
+        Sfx.CRAFT -> crafting()
+        Sfx.SUCCESS -> success()
+        Sfx.ERROR -> failure()
+        Sfx.LOCKED -> locked()
+        Sfx.TAP -> tap()
         Sfx.DIALOG -> dialog()
-        Sfx.NEBEL -> nebel()
-        Sfx.HEBEL -> hebel()
-        Sfx.TECHNIK -> technik()
-        else -> schrittDaten(name)?.let { (boden, art) -> schritt(boden, art, name.hashCode()) }
+        Sfx.FOG -> fog()
+        Sfx.LEVER -> lever()
+        Sfx.TECH -> tech()
+        else -> footstepData(name)?.let { (floor, kind) -> footstep(floor, kind, name.hashCode()) }
     }
 
-    private fun schrittDaten(name: String): Pair<Boden, Int>? {
-        val teile = name.split('-')
-        if (teile.size != 3 || teile[0] != "schritt") return null
-        val boden = Boden.entries.firstOrNull { it.name == teile[1] } ?: return null
-        return boden to (teile[2].toIntOrNull() ?: return null)
+    private fun footstepData(name: String): Pair<Floor, Int>? {
+        val parts = name.split('-')
+        if (parts.size != 3 || parts[0] != "schritt") return null
+        val floor = Floor.entries.firstOrNull { it.name == parts[1] } ?: return null
+        return floor to (parts[2].toIntOrNull() ?: return null)
     }
 
-    /** Sammelt Töne, gibt Hall dazu und bringt das Ganze auf die Spitze [spitze]. */
-    private fun clip(sekunden: Float, spitze: Float, hall: Float, groesse: Float = 0.74f, fuellen: (Stereo) -> Unit): ShortArray {
-        val s = Stereo(Klang.samples(sekunden))
-        fuellen(s)
-        if (hall > 0f) s.dazu(Klang.hall(s, groesse, 0.35f, ring = false), hall)
-        for (x in listOf(s.links, s.rechts)) Klang.huelle(x, 0.0005f, 0.05f)
-        return s.pcm(spitze / s.spitze().coerceAtLeast(1e-5f))
+    /** Collects tones, adds reverb and scales the whole to the peak [peak]. */
+    private fun clip(seconds: Float, peak: Float, reverb: Float, size: Float = 0.74f, fill: (Stereo) -> Unit): ShortArray {
+        val s = Stereo(SoundKit.samples(seconds))
+        fill(s)
+        if (reverb > 0f) s.add(SoundKit.reverb(s, size, 0.35f, ring = false), reverb)
+        for (x in listOf(s.left, s.right)) SoundKit.envelope(x, 0.0005f, 0.05f)
+        return s.pcm(peak / s.peak().coerceAtLeast(1e-5f))
     }
 
-    private fun Stereo.ton(x: FloatArray, ab: Float, staerke: Float, seite: Float = 0f) = dazu(x, Klang.samples(ab) - 1, seite, staerke, ring = false)
+    private fun Stereo.tone(x: FloatArray, at: Float, gain: Float, pan: Float = 0f) = add(x, SoundKit.samples(at) - 1, pan, gain, ring = false)
 
-    private fun schlag(z: Klang.Rauschen, hz: Float, guete: Float, lang: Float, ab: Float = lang * 0.25f): FloatArray =
-        Klang.gleichlaut(Klang.abklingen(Klang.bandpass(z.puffer(Klang.samples(lang)), hz, guete), ab))
+    private fun beat(z: SoundKit.Noise, hz: Float, q: Float, duration: Float, at: Float = duration * 0.25f): FloatArray =
+        SoundKit.normalize(SoundKit.decay(SoundKit.bandpass(z.buffer(SoundKit.samples(duration)), hz, q), at))
 
-    private fun puls(hz: Float, lang: Float, ab: Float, fall: Float = 0f): FloatArray {
+    private fun pulse(hz: Float, duration: Float, at: Float, fall: Float = 0f): FloatArray {
         var p = 0f
-        val n = Klang.samples(lang)
-        return Klang.huelle(Klang.abklingen(FloatArray(n) { i ->
-            p = (p + hz * (1f - fall * i / n) / Klang.RATE) % 1f
-            Klang.sin1(p)
-        }, ab), 0.001f, 0.01f)
+        val n = SoundKit.samples(duration)
+        return SoundKit.envelope(SoundKit.decay(FloatArray(n) { i ->
+            p = (p + hz * (1f - fall * i / n) / SoundKit.RATE) % 1f
+            SoundKit.sin1(p)
+        }, at), 0.001f, 0.01f)
     }
 
-    private fun fund() = clip(1.5f, 0.50f, 1.2f, 0.80f) { s ->
-        intArrayOf(76, 83, 88).forEachIndexed { i, m -> s.ton(Klang.glocke(m, 1.1f), i * 0.085f, 0.6f, -0.3f + i * 0.3f) }
+    private fun pickup() = clip(1.5f, 0.50f, 1.2f, 0.80f) { s ->
+        intArrayOf(76, 83, 88).forEachIndexed { i, m -> s.tone(SoundKit.bell(m, 1.1f), i * 0.085f, 0.6f, -0.3f + i * 0.3f) }
     }
 
-    private fun tuer() = clip(1.5f, 0.55f, 0.7f, 0.78f) { s ->
-        val z = Klang.Rauschen(11)
-        s.ton(schlag(z, 1900f, 1.6f, 0.05f), 0f, 0.7f, 0.1f)
-        s.ton(schlag(z, 950f, 2f, 0.06f), 0.06f, 0.6f, 0.1f)
-        // Knarren: schnarrende Impulsfolge, deren Tempo steigt und fällt
-        val n = Klang.samples(0.72f)
+    private fun door() = clip(1.5f, 0.55f, 0.7f, 0.78f) { s ->
+        val z = SoundKit.Noise(11)
+        s.tone(beat(z, 1900f, 1.6f, 0.05f), 0f, 0.7f, 0.1f)
+        s.tone(beat(z, 950f, 2f, 0.06f), 0.06f, 0.6f, 0.1f)
+        // Creak: a rasping pulse train whose rate rises and falls
+        val n = SoundKit.samples(0.72f)
         var p = 0f
-        val knarren = FloatArray(n) { i ->
+        val creak = FloatArray(n) { i ->
             val u = i.toFloat() / n
-            val hz = 62f + 58f * Klang.sin1(u * 0.5f) + 13f * Klang.sin1(u * 2.6f)
-            p += hz / Klang.RATE
+            val hz = 62f + 58f * SoundKit.sin1(u * 0.5f) + 13f * SoundKit.sin1(u * 2.6f)
+            p += hz / SoundKit.RATE
             if (p >= 1f) { p -= 1f; 1f } else -0.02f
         }
-        val holz = Klang.bandpass(knarren.copyOf(), 620f, 3f)
-        Klang.bandpass(knarren, 1350f, 4f)
-        for (i in 0 until n) knarren[i] = knarren[i] * 0.7f + holz[i]
-        s.ton(Klang.gleichlaut(Klang.huelle(knarren, 0.10f, 0.25f)), 0.14f, 0.34f, 0.15f)
-        s.ton(puls(82f, 0.25f, 0.06f, 0.3f), 0.88f, 0.9f)
-        s.ton(schlag(z, 320f, 0.8f, 0.12f), 0.88f, 0.5f)
+        val wood = SoundKit.bandpass(creak.copyOf(), 620f, 3f)
+        SoundKit.bandpass(creak, 1350f, 4f)
+        for (i in 0 until n) creak[i] = creak[i] * 0.7f + wood[i]
+        s.tone(SoundKit.normalize(SoundKit.envelope(creak, 0.10f, 0.25f)), 0.14f, 0.34f, 0.15f)
+        s.tone(pulse(82f, 0.25f, 0.06f, 0.3f), 0.88f, 0.9f)
+        s.tone(beat(z, 320f, 0.8f, 0.12f), 0.88f, 0.5f)
     }
 
-    private fun basteln() = clip(1.5f, 0.50f, 0.9f) { s ->
-        val z = Klang.Rauschen(23)
+    private fun crafting() = clip(1.5f, 0.50f, 0.9f) { s ->
+        val z = SoundKit.Noise(23)
         for ((i, t) in floatArrayOf(0f, 0.16f, 0.29f).withIndex()) {
-            s.ton(schlag(z, 2400f + i * 420f, 9f, 0.16f, 0.03f), t, 0.45f, -0.2f + i * 0.2f)
-            s.ton(puls(190f, 0.08f, 0.02f), t, 0.5f)
+            s.tone(beat(z, 2400f + i * 420f, 9f, 0.16f, 0.03f), t, 0.45f, -0.2f + i * 0.2f)
+            s.tone(pulse(190f, 0.08f, 0.02f), t, 0.5f)
         }
-        intArrayOf(69, 76, 81).forEachIndexed { i, m -> s.ton(Klang.glocke(m, 1.0f), 0.44f + i * 0.05f, 0.45f, 0.2f - i * 0.2f) }
+        intArrayOf(69, 76, 81).forEachIndexed { i, m -> s.tone(SoundKit.bell(m, 1.0f), 0.44f + i * 0.05f, 0.45f, 0.2f - i * 0.2f) }
     }
 
-    private fun erfolg() = clip(3.2f, 0.60f, 1.3f, 0.84f) { s ->
+    private fun success() = clip(3.2f, 0.60f, 1.3f, 0.84f) { s ->
         intArrayOf(60, 64, 67, 72, 76, 79).forEachIndexed { i, m ->
-            s.ton(Klang.saite(m, 2.0f, 0.7f, m), i * 0.11f, 0.5f, -0.5f + i * 0.2f)
-            s.ton(Klang.glocke(m + 12, 1.6f), i * 0.11f + 0.02f, 0.22f, 0.5f - i * 0.2f)
+            s.tone(SoundKit.string(m, 2.0f, 0.7f, m), i * 0.11f, 0.5f, -0.5f + i * 0.2f)
+            s.tone(SoundKit.bell(m + 12, 1.6f), i * 0.11f + 0.02f, 0.22f, 0.5f - i * 0.2f)
         }
-        for (m in intArrayOf(60, 67, 72, 76)) for (seite in floatArrayOf(-0.6f, 0.6f)) s.ton(Klang.flaeche(Klang.frequenz(m) * (1f + seite * 0.002f), 2.3f, 0.3f, 0.7f), 0.6f, 0.14f, seite)
+        for (m in intArrayOf(60, 67, 72, 76)) for (pan in floatArrayOf(-0.6f, 0.6f)) s.tone(SoundKit.area(SoundKit.frequency(m) * (1f + pan * 0.002f), 2.3f, 0.3f, 0.7f), 0.6f, 0.14f, pan)
     }
 
-    private fun geht_nicht() = clip(0.4f, 0.32f, 0.3f) { s ->
-        s.ton(puls(208f, 0.14f, 0.05f, 0.12f), 0f, 0.8f)
-        s.ton(puls(165f, 0.2f, 0.07f, 0.12f), 0.12f, 0.8f)
+    private fun failure() = clip(0.4f, 0.32f, 0.3f) { s ->
+        s.tone(pulse(208f, 0.14f, 0.05f, 0.12f), 0f, 0.8f)
+        s.tone(pulse(165f, 0.2f, 0.07f, 0.12f), 0.12f, 0.8f)
     }
 
-    private fun verschlossen() = clip(0.7f, 0.50f, 0.6f) { s ->
-        val z = Klang.Rauschen(31)
+    private fun locked() = clip(0.7f, 0.50f, 0.6f) { s ->
+        val z = SoundKit.Noise(31)
         for (t in floatArrayOf(0f, 0.10f, 0.19f, 0.33f)) {
-            s.ton(schlag(z, 3100f, 6f, 0.07f, 0.014f), t, 0.5f, 0.1f)
-            s.ton(schlag(z, 540f, 2f, 0.06f, 0.016f), t, 0.7f, 0.1f)
+            s.tone(beat(z, 3100f, 6f, 0.07f, 0.014f), t, 0.5f, 0.1f)
+            s.tone(beat(z, 540f, 2f, 0.06f, 0.016f), t, 0.7f, 0.1f)
         }
     }
 
-    private fun tipp() = clip(0.12f, 0.28f, 0.2f) { s -> s.ton(puls(920f, 0.05f, 0.010f, 0.2f), 0f, 0.8f) }
+    private fun tap() = clip(0.12f, 0.28f, 0.2f) { s -> s.tone(pulse(920f, 0.05f, 0.010f, 0.2f), 0f, 0.8f) }
 
     private fun dialog() = clip(0.9f, 0.34f, 0.9f) { s ->
-        s.ton(Klang.saite(67, 0.7f, 0.5f, 3), 0f, 0.6f, -0.15f)
-        s.ton(Klang.saite(74, 0.8f, 0.5f, 4), 0.09f, 0.6f, 0.15f)
+        s.tone(SoundKit.string(67, 0.7f, 0.5f, 3), 0f, 0.6f, -0.15f)
+        s.tone(SoundKit.string(74, 0.8f, 0.5f, 4), 0.09f, 0.6f, 0.15f)
     }
 
-    private fun nebel() = clip(3.0f, 0.50f, 1.4f, 0.86f) { s ->
-        val z = Klang.Rauschen(41)
-        for (seite in floatArrayOf(-0.8f, 0.8f)) {
-            val x = Klang.bandpass(z.puffer(Klang.samples(2.1f)), 900f, 0.7f)
-            s.ton(Klang.huelle(x, 1.1f, 0.9f), 0f, 1.1f, seite)
+    private fun fog() = clip(3.0f, 0.50f, 1.4f, 0.86f) { s ->
+        val z = SoundKit.Noise(41)
+        for (pan in floatArrayOf(-0.8f, 0.8f)) {
+            val x = SoundKit.bandpass(z.buffer(SoundKit.samples(2.1f)), 900f, 0.7f)
+            s.tone(SoundKit.envelope(x, 1.1f, 0.9f), 0f, 1.1f, pan)
         }
-        intArrayOf(69, 76, 78, 81, 88).forEachIndexed { i, m -> s.ton(Klang.glocke(m, 1.8f), 0.9f + i * 0.12f, 0.26f, -0.6f + i * 0.3f) }
+        intArrayOf(69, 76, 78, 81, 88).forEachIndexed { i, m -> s.tone(SoundKit.bell(m, 1.8f), 0.9f + i * 0.12f, 0.26f, -0.6f + i * 0.3f) }
     }
 
-    private fun hebel() = clip(0.5f, 0.55f, 0.5f) { s ->
-        val z = Klang.Rauschen(53)
-        s.ton(schlag(z, 1500f, 2.5f, 0.05f, 0.008f), 0f, 0.6f)
-        s.ton(schlag(z, 700f, 1.6f, 0.12f, 0.03f), 0.11f, 0.9f)
-        s.ton(puls(96f, 0.16f, 0.04f, 0.3f), 0.11f, 0.9f)
+    private fun lever() = clip(0.5f, 0.55f, 0.5f) { s ->
+        val z = SoundKit.Noise(53)
+        s.tone(beat(z, 1500f, 2.5f, 0.05f, 0.008f), 0f, 0.6f)
+        s.tone(beat(z, 700f, 1.6f, 0.12f, 0.03f), 0.11f, 0.9f)
+        s.tone(pulse(96f, 0.16f, 0.04f, 0.3f), 0.11f, 0.9f)
     }
 
-    private fun technik() = clip(0.5f, 0.30f, 0.4f) { s ->
-        s.ton(puls(880f, 0.07f, 0.2f), 0f, 0.6f, -0.1f)
-        s.ton(puls(1318f, 0.11f, 0.2f), 0.09f, 0.6f, 0.1f)
+    private fun tech() = clip(0.5f, 0.30f, 0.4f) { s ->
+        s.tone(pulse(880f, 0.07f, 0.2f), 0f, 0.6f, -0.1f)
+        s.tone(pulse(1318f, 0.11f, 0.2f), 0.09f, 0.6f, 0.1f)
     }
 
-    /** Ferse, dann Ballen — je nach Boden dumpf, hart, knirschend oder raschelnd. */
-    private fun schritt(boden: Boden, art: Int, saat: Int): ShortArray {
-        val z = Klang.Rauschen(saat)
-        val v = 1f + (art - 1.5f) * 0.055f
-        fun koernig(s: Stereo, hz: Float, lang: Float, staerke: Float, koerner: Int) {
-            // Viele kleine Körner statt eines glatten Rauschens: Gras, Kies, Schnee
-            repeat(koerner) {
-                val t = lang * (it + z.zwischen(0f, 1f)) / koerner
-                s.ton(schlag(z, hz * z.zwischen(0.7f, 1.4f), 1.1f, 0.022f, 0.005f), t, staerke * z.zwischen(0.3f, 1f), z.zwischen(-0.2f, 0.2f))
+    /** Heel, then ball of the foot – dull, hard, crunching or rustling depending on the floor. */
+    private fun footstep(floor: Floor, kind: Int, seed: Int): ShortArray {
+        val z = SoundKit.Noise(seed)
+        val v = 1f + (kind - 1.5f) * 0.055f
+        fun grainy(s: Stereo, hz: Float, duration: Float, gain: Float, grains: Int) {
+            // Many small grains instead of a smooth noise: grass, gravel, snow
+            repeat(grains) {
+                val t = duration * (it + z.between(0f, 1f)) / grains
+                s.tone(beat(z, hz * z.between(0.7f, 1.4f), 1.1f, 0.022f, 0.005f), t, gain * z.between(0.3f, 1f), z.between(-0.2f, 0.2f))
             }
         }
-        return when (boden) {
-            Boden.HOLZ -> clip(0.28f, 0.34f, 0.35f) { s ->
-                s.ton(puls(112f * v, 0.12f, 0.026f, 0.4f), 0f, 1f)
-                s.ton(schlag(z, 780f * v, 1.4f, 0.05f, 0.011f), 0f, 0.45f)
-                s.ton(schlag(z, 1200f * v, 1.6f, 0.03f, 0.006f), 0.055f, 0.22f)
+        return when (floor) {
+            Floor.WOOD -> clip(0.28f, 0.34f, 0.35f) { s ->
+                s.tone(pulse(112f * v, 0.12f, 0.026f, 0.4f), 0f, 1f)
+                s.tone(beat(z, 780f * v, 1.4f, 0.05f, 0.011f), 0f, 0.45f)
+                s.tone(beat(z, 1200f * v, 1.6f, 0.03f, 0.006f), 0.055f, 0.22f)
             }
-            Boden.STEIN -> clip(0.40f, 0.30f, 0.9f, 0.82f) { s ->
-                s.ton(schlag(z, 1650f * v, 1.6f, 0.04f, 0.007f), 0f, 0.8f)
-                s.ton(puls(150f * v, 0.06f, 0.014f, 0.3f), 0f, 0.6f)
-                s.ton(schlag(z, 2300f * v, 1.4f, 0.03f, 0.005f), 0.05f, 0.4f)
+            Floor.STONE -> clip(0.40f, 0.30f, 0.9f, 0.82f) { s ->
+                s.tone(beat(z, 1650f * v, 1.6f, 0.04f, 0.007f), 0f, 0.8f)
+                s.tone(pulse(150f * v, 0.06f, 0.014f, 0.3f), 0f, 0.6f)
+                s.tone(beat(z, 2300f * v, 1.4f, 0.03f, 0.005f), 0.05f, 0.4f)
             }
-            Boden.METALL -> clip(0.45f, 0.28f, 0.8f, 0.80f) { s ->
-                s.ton(schlag(z, 1100f * v, 14f, 0.25f, 0.05f), 0f, 0.5f)
-                s.ton(schlag(z, 2650f * v, 18f, 0.2f, 0.035f), 0f, 0.3f)
-                s.ton(puls(140f * v, 0.08f, 0.02f, 0.3f), 0f, 0.8f)
+            Floor.METAL -> clip(0.45f, 0.28f, 0.8f, 0.80f) { s ->
+                s.tone(beat(z, 1100f * v, 14f, 0.25f, 0.05f), 0f, 0.5f)
+                s.tone(beat(z, 2650f * v, 18f, 0.2f, 0.035f), 0f, 0.3f)
+                s.tone(pulse(140f * v, 0.08f, 0.02f, 0.3f), 0f, 0.8f)
             }
-            Boden.TEPPICH -> clip(0.18f, 0.22f, 0f) { s -> s.ton(puls(92f * v, 0.1f, 0.022f, 0.3f), 0f, 1f); s.ton(schlag(z, 420f, 0.8f, 0.05f, 0.012f), 0f, 0.3f) }
-            Boden.GRAS -> clip(0.24f, 0.20f, 0f) { s -> koernig(s, 3400f * v, 0.13f, 0.6f, 15); s.ton(puls(84f * v, 0.08f, 0.02f, 0.3f), 0f, 0.35f) }
-            Boden.SAND -> clip(0.26f, 0.20f, 0f) { s -> s.ton(Klang.huelle(Klang.bandpass(z.puffer(Klang.samples(0.17f)), 1900f * v, 0.7f), 0.03f, 0.12f), 0f, 1f) }
-            Boden.ERDE -> clip(0.24f, 0.26f, 0f) { s -> s.ton(puls(96f * v, 0.1f, 0.024f, 0.35f), 0f, 0.9f); koernig(s, 2200f * v, 0.10f, 0.35f, 9) }
-            Boden.EIS -> clip(0.34f, 0.28f, 0.5f) { s -> koernig(s, 4200f * v, 0.15f, 0.7f, 20); s.ton(puls(120f * v, 0.07f, 0.018f, 0.3f), 0f, 0.4f) }
+            Floor.CARPET -> clip(0.18f, 0.22f, 0f) { s -> s.tone(pulse(92f * v, 0.1f, 0.022f, 0.3f), 0f, 1f); s.tone(beat(z, 420f, 0.8f, 0.05f, 0.012f), 0f, 0.3f) }
+            Floor.GRASS -> clip(0.24f, 0.20f, 0f) { s -> grainy(s, 3400f * v, 0.13f, 0.6f, 15); s.tone(pulse(84f * v, 0.08f, 0.02f, 0.3f), 0f, 0.35f) }
+            Floor.SAND -> clip(0.26f, 0.20f, 0f) { s -> s.tone(SoundKit.envelope(SoundKit.bandpass(z.buffer(SoundKit.samples(0.17f)), 1900f * v, 0.7f), 0.03f, 0.12f), 0f, 1f) }
+            Floor.EARTH -> clip(0.24f, 0.26f, 0f) { s -> s.tone(pulse(96f * v, 0.1f, 0.024f, 0.35f), 0f, 0.9f); grainy(s, 2200f * v, 0.10f, 0.35f, 9) }
+            Floor.ICE -> clip(0.34f, 0.28f, 0.5f) { s -> grainy(s, 4200f * v, 0.15f, 0.7f, 20); s.tone(pulse(120f * v, 0.07f, 0.018f, 0.3f), 0f, 0.4f) }
         }
     }
 }

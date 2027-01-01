@@ -35,19 +35,19 @@ class ContentValidatorTest {
         }
 
     @Test
-    fun `zu grosser Raum wird auf das Maximum geklemmt`() {
+    fun `oversized room is clamped to the maximum`() {
         val world = WorldState()
         val json = roomJson {
             put("breite", 99)
             put("hoehe", 99)
         }
         val room = ContentValidator.buildRoom(json, world)
-        assertEquals(Limits.MAX_RAUM_W, room.w)
-        assertEquals(Limits.MAX_RAUM_H, room.h)
+        assertEquals(Limits.MAX_ROOM_W, room.w)
+        assertEquals(Limits.MAX_ROOM_H, room.h)
     }
 
     @Test
-    fun `unbekannter Requisiten-Typ fliegt raus`() {
+    fun `unknown prop type is dropped`() {
         val world = WorldState()
         val json = roomJson {
             put("requisiten", JSONArray().apply {
@@ -61,7 +61,7 @@ class ContentValidatorTest {
     }
 
     @Test
-    fun `Requisiten auf gleicher Kachel werden nicht doppelt platziert`() {
+    fun `props on the same tile are not placed twice`() {
         val world = WorldState()
         val json = roomJson {
             put("requisiten", JSONArray().apply {
@@ -74,16 +74,16 @@ class ContentValidatorTest {
     }
 
     @Test
-    fun `Ruecktuer zum Herkunftsraum wird erzwungen und ist offen`() {
+    fun `back door to the origin room is enforced and open`() {
         val world = WorldState()
         val origin = Room("r1", "Halle", 8, 6)
-        val door = Door(Wall.O, 3) // Spieler geht durch Ostwand …
+        val door = Door(Wall.O, 3) // player walks through the east wall …
         val json = roomJson {
-            // KI liefert KEINE Rücktür
-            put("tueren", JSONArray().put(tuer("n", 4)))
+            // AI delivers NO back door
+            put("tueren", JSONArray().put(doorJson("n", 4)))
         }
         val room = ContentValidator.buildRoom(json, world, origin = origin to door)
-        // … also muss im neuen Raum eine Westtür zurück nach r1 entstehen
+        // … so the new room must get a west door back to r1
         val back = room.doors.firstOrNull { it.wall == Wall.W }
         assertNotNull(back)
         assertEquals("r1", back!!.targetRoomId)
@@ -91,30 +91,30 @@ class ContentValidatorTest {
     }
 
     @Test
-    fun `blockierende Requisiten die Tueren abschneiden werden begehbar gemacht`() {
+    fun `blocking props that cut off doors are made walkable`() {
         val world = WorldState()
-        // Zwei Türen an gegenüberliegenden Wänden, dazwischen eine volle Mauer
+        // Two doors on opposite walls, a solid wall between them
         val json = roomJson {
             put("breite", 5)
             put("hoehe", 5)
             put("tueren", JSONArray().apply {
-                put(tuer("n", 2))
-                put(tuer("s", 2))
+                put(doorJson("n", 2))
+                put(doorJson("s", 2))
             })
             put("requisiten", JSONArray().apply {
-                // Mauer quer über y=2 blockiert den Weg zwischen den Türen
+                // Wall across y=2 blocks the way between the doors
                 for (x in 0 until 5) put(prop("stein", x, 2))
             })
         }
         val room = ContentValidator.buildRoom(json, world)
-        val nord = room.doors.first { it.wall == Wall.N }.tile(room.w, room.h)
-        val sued = room.doors.first { it.wall == Wall.S }.tile(room.w, room.h)
-        val pfad = Pathfinder.findPath(room.w, room.h, room::walkable, nord, sued)
-        assertTrue("Türen müssen verbunden sein", pfad.isNotEmpty())
+        val north = room.doors.first { it.wall == Wall.N }.tile(room.w, room.h)
+        val south = room.doors.first { it.wall == Wall.S }.tile(room.w, room.h)
+        val path = Pathfinder.findPath(room.w, room.h, room::walkable, north, south)
+        assertTrue("Türen müssen verbunden sein", path.isNotEmpty())
     }
 
     @Test
-    fun `enthaltener Gegenstand wird angelegt und verdrahtet`() {
+    fun `contained item is created and wired up`() {
         val world = WorldState()
         val json = roomJson {
             put("requisiten", JSONArray().apply {
@@ -128,53 +128,53 @@ class ContentValidatorTest {
             })
         }
         val room = ContentValidator.buildRoom(json, world)
-        val truhe = room.props.first()
-        assertNotNull(truhe.itemId)
-        val item = world.items[truhe.itemId]
+        val chest = room.props.first()
+        assertNotNull(chest.itemId)
+        val item = world.items[chest.itemId]
         assertNotNull(item)
         assertEquals("Goldkelch", item!!.name)
-        assertEquals("prop:${truhe.id}", item.holder)
+        assertEquals("prop:${chest.id}", item.holder)
     }
 
     @Test
-    fun `unbekanntes Icon-Motiv faellt auf die Namens-Ableitung zurueck`() {
+    fun `unknown icon motif falls back to derivation from the name`() {
         val icon = ContentValidator.buildIcon(
             JSONObject().put("motiv", "portal").put("farbe", 2), "Schlüssel"
         )
-        // Kein Absturz — und der Name führt zum passenden Motiv
-        assertEquals(IconArchetype.SCHLUESSEL, icon.motiv)
+        // No crash – and the name leads to the matching motif
+        assertEquals(IconArchetype.SCHLUESSEL, icon.motif)
     }
 
     @Test
-    fun `gueltiges Icon-Motiv wird samt Material und Flaggen uebernommen`() {
+    fun `valid icon motif is adopted with material and flags`() {
         val icon = ContentValidator.buildIcon(
             JSONObject().put("motiv", "kristall").put("material", "kristall")
                 .put("farbe", 99).put("leuchtet", true).put("abgenutzt", true),
             "Seelenstein",
         )
-        assertEquals(IconArchetype.KRISTALL, icon.motiv)
+        assertEquals(IconArchetype.KRISTALL, icon.motif)
         assertEquals(IconMaterial.KRISTALL, icon.material)
-        assertTrue(icon.leuchtet)
-        assertTrue(icon.abgenutzt)
-        // Farb-Slot wird in den gültigen Bereich geklemmt
+        assertTrue(icon.glows)
+        assertTrue(icon.worn)
+        // Color slot is clamped into the valid range
         assertTrue(icon.colorIdx in SLOT_COLORS.indices)
     }
 
     @Test
-    fun `zu viele Tueren werden auf das Maximum gekappt`() {
+    fun `too many doors are capped at the maximum`() {
         val world = WorldState()
         val json = roomJson {
             put("tueren", JSONArray().apply {
-                put(tuer("n", 1)); put(tuer("o", 1)); put(tuer("s", 1))
-                put(tuer("w", 1)); put(tuer("n", 3)); put(tuer("s", 3))
+                put(doorJson("n", 1)); put(doorJson("o", 1)); put(doorJson("s", 1))
+                put(doorJson("w", 1)); put(doorJson("n", 3)); put(doorJson("s", 3))
             })
         }
         val room = ContentValidator.buildRoom(json, world)
-        assertTrue(room.doors.size <= Limits.MAX_TUEREN)
+        assertTrue(room.doors.size <= Limits.MAX_DOORS)
     }
 
     @Test
-    fun `Melodie wird in den Rahmen geklemmt`() {
+    fun `melody is clamped into its limits`() {
         val world = WorldState()
         val json = JSONObject().apply {
             put("tempo", 999)
@@ -182,34 +182,34 @@ class ContentValidatorTest {
             put("akkorde", JSONArray().put("c").put("g"))
             put("bass", JSONArray().put(48).put(200))
             put("melodie", JSONArray().apply {
-                put(JSONArray().put(200).put(1)) // zu hoch → geklemmt
-                put(JSONArray().put(0).put(9))    // Pause, Dauer geklemmt
+                put(JSONArray().put(200).put(1)) // too high → clamped
+                put(JSONArray().put(0).put(9))    // rest, duration clamped
             })
         }
         val melody = ContentValidator.buildMelody(json, world)!!
         assertTrue(melody.tempoBpm in 60..120)
         assertTrue(melody.melody.all { it.midi == 0 || it.midi in 48..84 })
-        assertTrue(melody.melody.all { it.dauer in 1..4 })
+        assertTrue(melody.melody.all { it.duration in 1..4 })
         assertTrue(melody.bass.all { it in 36..72 })
     }
 
     @Test
-    fun `Melodie ohne Akkorde ist null`() {
+    fun `melody without chords is null`() {
         val world = WorldState()
         assertNull(ContentValidator.buildMelody(JSONObject().put("akkorde", JSONArray()), world))
     }
 
-    private fun prop(typ: String, tx: Int, ty: Int): JSONObject = JSONObject().apply {
-        put("typ", typ)
+    private fun prop(type: String, tx: Int, ty: Int): JSONObject = JSONObject().apply {
+        put("typ", type)
         put("tx", tx)
         put("ty", ty)
-        put("name", typ)
+        put("name", type)
         put("farbe", 0)
         put("blockiert", true)
     }
 
-    private fun tuer(wand: String, pos: Int): JSONObject = JSONObject().apply {
-        put("wand", wand)
+    private fun doorJson(wall: String, pos: Int): JSONObject = JSONObject().apply {
+        put("wand", wall)
         put("pos", pos)
         put("verschlossen", false)
         put("name", "Tür")

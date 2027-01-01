@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Ab API 31: gleiche Ausnahme wie in backup_rules.xml, für Cloud-Backup
-     und Gerät-zu-Gerät-Übertragung. -->
+<!-- From API 31: same exclusion as in backup_rules.xml, for cloud backup
+     and device-to-device transfer. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="settings.xml" />

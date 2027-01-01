@@ -17,8 +17,8 @@ dependencyResolutionManagement {
 rootProject.name = "TheLlmAdventure"
 include(":app")
 
-// Gemeinsame Bibliothek der AppSonar-Apps (Basis-Theme, KI-Einstellungen,
-// Update-Erkennung). Liegt als Geschwister-Repo neben diesem Repository und wird hier als Modul
-// eingebunden.
+// Shared library of the AppSonar apps (base theme, AI settings,
+// update detection). It sits as a sibling repo next to this repository and is included here as a
+// module.
 include(":common")
 project(":common").projectDir = file("../android-apps-common/android")

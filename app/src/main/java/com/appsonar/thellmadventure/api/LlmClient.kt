@@ -17,16 +17,16 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
- * Gemeinsamer HTTP-Kern für Anthropic (Messages API) und OpenAI (Chat
- * Completions) — adaptiert von Kap-Krakenzahn, erweitert um:
- *  - maxTokens pro Aufruf (Dialog 1024, Raum 4096, Story/Parzelle 8192);
- *    gemeint ist die sichtbare Antwort — Denkphase und Token-Reserve regelt
- *    [LlmRequestParams] je Modell,
- *  - optionale Structured Outputs (JSON-Schema). Modelle, die das nicht
- *    können oder denen ein Schema zu komplex ist (HTTP 400), werden je Schema
- *    gemerkt und ohne Zwang erneut gefragt; das Schema steht dann als Vorlage
- *    im Prompt. Der ContentValidator ist ohnehin der eigentliche Torwächter.
- * Kosten werden über ModelPricing/ProviderSettings (:common) verbucht.
+ * Shared HTTP core for Anthropic (Messages API) and OpenAI (Chat
+ * Completions) – adapted from Kap-Krakenzahn, extended by:
+ *  - maxTokens per call (dialogue 1024, room 4096, story/parcel 8192);
+ *    this means the visible answer – thinking phase and token reserve are
+ *    set by [LlmRequestParams] per model,
+ *  - optional Structured Outputs (JSON schema). Models that cannot do this
+ *    or find a schema too complex (HTTP 400) are remembered per schema and
+ *    asked again without enforcement; the schema then appears as a template
+ *    in the prompt. The ContentValidator is the actual gatekeeper anyway.
+ * Costs are booked via ModelPricing/ProviderSettings (:common).
  */
 object LlmClient {
 
@@ -34,17 +34,17 @@ object LlmClient {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        // Ohne Streaming kommt das erste Byte erst mit der fertigen Antwort.
+        // Without streaming the first byte arrives only with the finished answer.
         .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
-    /** Der echte Client; Tests setzen kurze Zeitlimits. */
+    /** The real client; tests set short timeouts. */
     internal var httpClient: OkHttpClient = client
 
-    /** [transient] = vorübergehender Serverzustand (Overload/Rate-Limit) — Wiederholung lohnt. */
+    /** [transient] = temporary server state (overload/rate limit) – a retry is worthwhile. */
     class ApiException(message: String, val transient: Boolean = false) : IOException(message)
 
-    /** Ein Gesprächsbeitrag für die Chat-Anfrage. */
+    /** One message for the chat request. */
     class Turn(val role: String, val text: String) {
         companion object {
             const val ROLE_USER = "user"
@@ -52,18 +52,18 @@ object LlmClient {
         }
     }
 
-    /** Für Tests überschreibbar (MockWebServer statt echter Anbieter-URLs). */
+    /** Overridable for tests (MockWebServer instead of real provider URLs). */
     var anthropicUrl = "https://api.anthropic.com/v1/messages"
     var openAiUrl = "https://api.openai.com/v1/chat/completions"
 
-    /** Abgelehnte Schemas ("provider/model/schema") mit dem Grund des Anbieters. */
-    private val abgelehnteSchemas: MutableMap<String, String> = ConcurrentHashMap()
+    /** Rejected schemas ("provider/model/schema") with the provider's reason. */
+    private val rejectedSchemas: MutableMap<String, String> = ConcurrentHashMap()
 
-    /** Wartezeit vor der ersten Transient-Wiederholung (Tests setzen sie herunter). */
+    /** Delay before the first transient retry (tests lower it). */
     internal var retryDelayMs = 1500L
 
     internal fun resetForTest() {
-        abgelehnteSchemas.clear()
+        rejectedSchemas.clear()
         retryDelayMs = 1L
         httpClient = client
     }
@@ -75,45 +75,45 @@ object LlmClient {
         maxTokens: Int = 1024,
         schema: JSONObject? = null,
     ): String {
-        val config = ProviderSettings.activeConfig(context, ModelSet.AKTUELL)
+        val config = ProviderSettings.activeConfig(context, ModelSet.CURRENT)
             ?: throw ApiException("Kein aktiver API-Key — in den App-Einstellungen hinterlegen.")
         val schemaKey = schema?.let { schemaKey(config, it) }
 
-        fun anfragen(): String {
-            val erzwingen = schemaKey != null && schemaKey !in abgelehnteSchemas
-            val prompt = if (schema == null || erzwingen) systemPrompt else mitVorlage(systemPrompt, schema)
-            return requestWithRetry(context, config, prompt, turns, maxTokens, schema.takeIf { erzwingen })
+        fun send(): String {
+            val enforce = schemaKey != null && schemaKey !in rejectedSchemas
+            val prompt = if (schema == null || enforce) systemPrompt else withTemplate(systemPrompt, schema)
+            return requestWithRetry(context, config, prompt, turns, maxTokens, schema.takeIf { enforce })
         }
 
         return try {
-            anfragen()
+            send()
         } catch (e: SchemaRejectedException) {
-            // Merken und mit ausgeschriebener Vorlage statt Schema erneut fragen.
-            abgelehnteSchemas[schemaKey!!] = e.message.orEmpty()
-            anfragen()
+            // Remember it and ask again with a written-out template instead of the schema.
+            rejectedSchemas[schemaKey!!] = e.message.orEmpty()
+            send()
         } catch (e: ApiException) {
             if (!e.message.orEmpty().startsWith("Leere Antwort")) throw e
-            // Leere Antworten sind meist transient — einmal automatisch wiederholen.
+            // Empty answers are mostly transient – retry once automatically.
             Log.w(TAG, "Leere Antwort vom Modell — zweiter Versuch (${e.message})")
-            anfragen()
+            send()
         }
     }
 
     private fun schemaKey(config: ProviderSettings.ActiveConfig, schema: JSONObject): String =
         "${config.provider}/${config.model}/${schema.toString().hashCode()}"
 
-    private fun mitVorlage(systemPrompt: String, schema: JSONObject): String =
+    private fun withTemplate(systemPrompt: String, schema: JSONObject): String =
         "$systemPrompt\n\nVEREINBARTES SCHEMA (genau diese Felder und Verschachtelung, alle Pflicht; " +
-            "… steht für Inhalt bzw. weitere Einträge):\n${Schemas.vorlage(schema)}"
+            "… steht für Inhalt bzw. weitere Einträge):\n${Schemas.template(schema)}"
 
-    /** Warum der Anbieter [schema] beim aktuellen Modell abgelehnt hat — null, wenn nicht geschehen. */
-    fun ablehnungsgrund(context: Context, schema: JSONObject): String? =
-        ProviderSettings.activeConfig(context, ModelSet.AKTUELL)?.let { abgelehnteSchemas[schemaKey(it, schema)] }
+    /** Why the provider rejected [schema] for the current model – null if it did not. */
+    fun rejectionReason(context: Context, schema: JSONObject): String? =
+        ProviderSettings.activeConfig(context, ModelSet.CURRENT)?.let { rejectedSchemas[schemaKey(it, schema)] }
 
     /**
-     * Führt die Anfrage aus und wiederholt sie bei vorübergehenden
-     * Serverfehlern (529 Overloaded, 429 Rate-Limit, 5xx) mit wachsender
-     * Wartezeit. Läuft immer auf Dispatchers.IO — Thread.sleep ist okay.
+     * Runs the request and repeats it on temporary server errors
+     * (529 Overloaded, 429 rate limit, 5xx) with a growing delay. Always
+     * runs on Dispatchers.IO – Thread.sleep is fine.
      */
     private fun requestWithRetry(
         context: Context,
@@ -129,11 +129,11 @@ object LlmClient {
             try {
                 return request(context, config, systemPrompt, turns, maxTokens, schema)
             } catch (e: java.net.UnknownHostException) {
-                // Offline/DNS: sofort klar melden statt generisch zu scheitern.
+                // Offline/DNS: report clearly right away instead of failing generically.
                 throw ApiException("Keine Internetverbindung — der KI-Dienst ist nicht erreichbar.")
             } catch (e: java.net.SocketTimeoutException) {
-                // Bewusst ohne Wiederholung: Der Anbieter rechnet die Anfrage
-                // trotzdem ab, ein zweiter Versuch kostet noch einmal.
+                // Deliberately without a retry: the provider bills the request
+                // anyway, and a second attempt costs again.
                 Log.w(TAG, "Zeitüberschreitung: $e")
                 throw ApiException("Die KI hat nicht rechtzeitig geantwortet (Zeitüberschreitung).")
             } catch (e: SchemaRejectedException) {
@@ -152,7 +152,7 @@ object LlmClient {
         throw lastError!!
     }
 
-    /** HTTP 400 mit gesetztem Schema — Kandidat für den Ohne-Schema-Fallback. */
+    /** HTTP 400 with a schema set – candidate for the no-schema fallback. */
     private class SchemaRejectedException(message: String) : IOException(message)
 
     private fun request(
@@ -226,11 +226,11 @@ object LlmClient {
                 throw ApiException("Die Anfrage wurde vom Modell abgelehnt.")
             }
             if (json.optString("stop_reason") == "max_tokens") {
-                // Abgeschnittenes JSON wäre unbrauchbar und der Fehler sonst kryptisch.
+                // Truncated JSON would be useless, and the error cryptic otherwise.
                 throw ApiException("Antwort abgeschnitten (Token-Limit erreicht).")
             }
-            // Vor dem Text können Denk-Blöcke stehen; die Antwort ist der letzte
-            // Textblock. Bei schema_enforcement_failed ist er unbrauchbar.
+            // Thinking blocks may precede the text; the answer is the last
+            // text block. With schema_enforcement_failed it is useless.
             val stopReason = json.optString("stop_reason", "?")
             val contentArr = json.getJSONArray("content")
             val text = (contentArr.length() - 1 downTo 0)
@@ -337,7 +337,7 @@ object LlmClient {
             code == 529 -> "KI-Dienst gerade überlastet (529) — bitte gleich noch einmal versuchen."
             else -> "API-Fehler ($code)."
         }
-        // Fürs Debugging via Logcat — die App zeigt Fehler nur als Toast/Kommentar.
+        // For debugging via Logcat – the app shows errors only as a toast/comment.
         Log.w(TAG, message)
         return message
     }
@@ -345,11 +345,11 @@ object LlmClient {
     private const val TAG = "LlmAdventure"
     private const val READ_TIMEOUT_SECONDS = 300L
 
-    /** Vorübergehende Serverzustände, bei denen eine Wiederholung lohnt. */
+    /** Temporary server states for which a retry is worthwhile. */
     private val TRANSIENT_CODES = setOf(429, 500, 502, 503, 529)
     private const val MAX_TRANSIENT_ATTEMPTS = 3
 
-    /** Zieht das JSON-Objekt aus der Modellantwort (toleriert ```-Zäune und Fließtext). */
+    /** Extracts the JSON object from the model answer (tolerates ``` fences and running text). */
     fun extractJson(text: String): JSONObject {
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')

@@ -13,19 +13,19 @@ import android.graphics.RectF
 import android.graphics.Shader
 
 /**
- * Gemeinsame Zeichenwerkzeuge. Alles wird programmatisch gemalt — keine
- * Bild-Assets, damit die KI Inhalte als reine DATEN erschaffen kann.
+ * Shared drawing tools. Everything is painted programmatically – no image
+ * assets, so that the AI can create content as pure DATA.
  *
- * Licht fällt überall von rechts oben ein: rechte Flächen sind warm und hell,
- * linke kühl und dunkel, Schatten liegen links unten. Wer neue Formen malt,
- * hält sich daran — sonst wirkt das Bild zusammengewürfelt.
+ * Light falls from the upper right everywhere: right faces are warm and bright,
+ * left ones cool and dark, shadows lie to the lower left. Anyone painting new
+ * shapes sticks to this – otherwise the image looks thrown together.
  */
 object PaintKit {
 
-    const val WEISS = 0xFFF5F1E6.toInt()
+    const val WHITE = 0xFFF5F1E6.toInt()
     const val GOLD = 0xFFE0A73C.toInt()
-    const val TINTE = 0xFF20140C.toInt()
-    private const val SCHATTEN = 0xFF080510.toInt()
+    const val INK = 0xFF20140C.toInt()
+    private const val SHADOW = 0xFF080510.toInt()
 
     val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -34,15 +34,15 @@ object PaintKit {
         strokeJoin = Paint.Join.ROUND
     }
     val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = WEISS
+        color = WHITE
         textAlign = Paint.Align.CENTER
     }
 
-    // Paint-Caches: Die Maler fordern pro Frame hunderte Paints an — ohne
-    // Cache wären das ebenso viele Allokationen. WICHTIG: Zurückgegebene
-    // Paints dürfen von Aufrufern NICHT verändert werden (geteilte Instanzen);
-    // veränderlich ist nur [text]. Zeichnen läuft ausschließlich auf dem
-    // UI-Thread, darum reichen einfache HashMaps.
+    // Paint caches: the painters request hundreds of Paints per frame – without
+    // a cache that would be just as many allocations. IMPORTANT: returned
+    // Paints must NOT be modified by callers (shared instances); only [text]
+    // is mutable. Drawing runs exclusively on the UI thread, so plain
+    // HashMaps are enough.
     private val solidCache = HashMap<Int, Paint>()
     private val lineCache = HashMap<Long, Paint>()
 
@@ -60,7 +60,7 @@ object PaintKit {
         }
     }
 
-    /** Hellt (factor > 1) oder dunkelt (factor < 1) eine Farbe kanalweise ab. */
+    /** Lightens (factor > 1) or darkens (factor < 1) a color per channel. */
     fun shade(color: Int, factor: Float): Int {
         val r = (Color.red(color) * factor).toInt().coerceIn(0, 255)
         val g = (Color.green(color) * factor).toInt().coerceIn(0, 255)
@@ -72,8 +72,8 @@ object PaintKit {
         Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
 
     /**
-     * Hellt additiv auf (Lichtkanten, Glanzpunkte) — wirkt im Gegensatz zu
-     * [shade] auch bei sehr dunklen Farben. (Muster aus Kap-Krakenzahn.)
+     * Lightens additively (light edges, highlights) – unlike [shade], it also
+     * works on very dark colors. (Pattern from Kap-Krakenzahn.)
      */
     fun lighten(color: Int, amount: Int = 40): Int = Color.argb(
         Color.alpha(color),
@@ -82,53 +82,53 @@ object PaintKit {
         (Color.blue(color) + amount).coerceIn(0, 255),
     )
 
-    /** Zur Lichtseite hin: heller/dunkler mit Faktor und zusätzlich wärmer. */
-    fun warm(color: Int, factor: Float, waerme: Int = 10): Int = Color.argb(
+    /** Toward the light side: brighter/darker by factor and additionally warmer. */
+    fun warm(color: Int, factor: Float, warmth: Int = 10): Int = Color.argb(
         Color.alpha(color),
-        (Color.red(color) * factor + waerme).toInt().coerceIn(0, 255),
-        (Color.green(color) * factor + waerme * 0.45f).toInt().coerceIn(0, 255),
-        (Color.blue(color) * factor - waerme * 0.3f).toInt().coerceIn(0, 255),
+        (Color.red(color) * factor + warmth).toInt().coerceIn(0, 255),
+        (Color.green(color) * factor + warmth * 0.45f).toInt().coerceIn(0, 255),
+        (Color.blue(color) * factor - warmth * 0.3f).toInt().coerceIn(0, 255),
     )
 
-    /** Zur Schattenseite hin: dunkler mit Faktor und zusätzlich kühler. */
-    fun kalt(color: Int, factor: Float, kuehle: Int = 14): Int = Color.argb(
+    /** Toward the shadow side: darker by factor and additionally cooler. */
+    fun cool(color: Int, factor: Float, coolness: Int = 14): Int = Color.argb(
         Color.alpha(color),
-        (Color.red(color) * factor - kuehle * 0.4f).toInt().coerceIn(0, 255),
-        (Color.green(color) * factor - kuehle * 0.1f).toInt().coerceIn(0, 255),
-        (Color.blue(color) * factor + kuehle).toInt().coerceIn(0, 255),
+        (Color.red(color) * factor - coolness * 0.4f).toInt().coerceIn(0, 255),
+        (Color.green(color) * factor - coolness * 0.1f).toInt().coerceIn(0, 255),
+        (Color.blue(color) * factor + coolness).toInt().coerceIn(0, 255),
     )
 
-    /** Mischt zwei Farben samt Alpha; [t] = 0 ergibt [a], 1 ergibt [b]. */
+    /** Mixes two colors including alpha; [t] = 0 yields [a], 1 yields [b]. */
     fun mix(a: Int, b: Int, t: Float): Int {
-        fun kanal(x: Int, y: Int) = (x + (y - x) * t).toInt().coerceIn(0, 255)
+        fun channel(x: Int, y: Int) = (x + (y - x) * t).toInt().coerceIn(0, 255)
         return Color.argb(
-            kanal(Color.alpha(a), Color.alpha(b)), kanal(Color.red(a), Color.red(b)),
-            kanal(Color.green(a), Color.green(b)), kanal(Color.blue(a), Color.blue(b)),
+            channel(Color.alpha(a), Color.alpha(b)), channel(Color.red(a), Color.red(b)),
+            channel(Color.green(a), Color.green(b)), channel(Color.blue(a), Color.blue(b)),
         )
     }
 
-    private data class Verlauf(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val a: Int, val b: Int)
+    private data class Gradient(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val a: Int, val b: Int)
 
-    private val verlaufCache = HashMap<Verlauf, Paint>()
+    private val gradientCache = HashMap<Gradient, Paint>()
 
     /**
-     * Linearer Farbverlauf, gecacht. Nur mit ORTSFESTEN Koordinaten benutzen
-     * (lokal um den Ursprung, nicht in Weltkoordinaten) — sonst wächst der
-     * Cache mit jeder Position. Die Obergrenze ist nur ein Notnagel.
+     * Linear gradient, cached. Use only with FIXED coordinates
+     * (local around the origin, not in world coordinates) – otherwise the
+     * cache grows with every position. The upper limit is only a last resort.
      */
-    fun verlauf(x0: Float, y0: Float, x1: Float, y1: Float, a: Int, b: Int): Paint {
-        if (verlaufCache.size > 1500) verlaufCache.clear()
-        return verlaufCache.getOrPut(Verlauf(x0, y0, x1, y1, a, b)) {
+    fun gradient(x0: Float, y0: Float, x1: Float, y1: Float, a: Int, b: Int): Paint {
+        if (gradientCache.size > 1500) gradientCache.clear()
+        return gradientCache.getOrPut(Gradient(x0, y0, x1, y1, a, b)) {
             Paint(fill).apply { shader = LinearGradient(x0, y0, x1, y1, a, b, Shader.TileMode.CLAMP) }
         }
     }
 
-    // Weiche Flecken: EIN Einheitskreis-Verlauf je Farbe, per Canvas skaliert.
-    private val fleckCache = HashMap<Int, Paint>()
-    private val scheinCache = HashMap<Int, Paint>()
+    // Soft blots: ONE unit-circle gradient per color, scaled via the canvas.
+    private val blotCache = HashMap<Int, Paint>()
+    private val glowCache = HashMap<Int, Paint>()
 
-    private fun fleckPaint(rgb: Int): Paint = Paint(fill).apply {
-        // Annäherung an eine Glockenkurve — harte Ränder gibt es nirgends.
+    private fun blotPaint(rgb: Int): Paint = Paint(fill).apply {
+        // Approximation of a bell curve – there are no hard edges anywhere.
         shader = RadialGradient(
             0f, 0f, 1f,
             intArrayOf(rgb, withAlpha(rgb, 184), withAlpha(rgb, 71), withAlpha(rgb, 0)),
@@ -136,7 +136,7 @@ object PaintKit {
         )
     }
 
-    private fun einheitskreis(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float, paint: Paint, alpha: Int) {
+    private fun unitCircle(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float, paint: Paint, alpha: Int) {
         if (alpha <= 0) return
         paint.alpha = alpha.coerceAtMost(255)
         canvas.save()
@@ -146,22 +146,22 @@ object PaintKit {
         canvas.restore()
     }
 
-    /** Weicher, zum Rand auslaufender Fleck (Schatten, Nebel). Alpha kommt aus [color]. */
-    fun fleck(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float, color: Int) {
+    /** Soft blot that fades out toward the edge (shadows, fog). Alpha comes from [color]. */
+    fun blot(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float, color: Int) {
         val rgb = withAlpha(color, 255)
-        einheitskreis(canvas, cx, cy, rx, ry, fleckCache.getOrPut(rgb) { fleckPaint(rgb) }, Color.alpha(color))
+        unitCircle(canvas, cx, cy, rx, ry, blotCache.getOrPut(rgb) { blotPaint(rgb) }, Color.alpha(color))
     }
 
-    /** Wie [fleck], aber als Licht: hellt den Untergrund auf, statt ihn zu verdecken. */
-    fun schein(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float, color: Int) {
+    /** Like [blot], but as light: brightens the ground instead of covering it. */
+    fun glow(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float, color: Int) {
         val rgb = withAlpha(color, 255)
-        val paint = scheinCache.getOrPut(rgb) {
-            fleckPaint(rgb).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN) }
+        val paint = glowCache.getOrPut(rgb) {
+            blotPaint(rgb).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN) }
         }
-        einheitskreis(canvas, cx, cy, rx, ry, paint, Color.alpha(color))
+        unitCircle(canvas, cx, cy, rx, ry, paint, Color.alpha(color))
     }
 
-    /** Vertikaler Farbverlauf über ein Rechteck (Hintergrund). */
+    /** Vertical gradient over a rectangle (background). */
     fun verticalGradient(
         canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float,
         colorTop: Int, colorBottom: Int,
@@ -171,7 +171,7 @@ object PaintKit {
         canvas.drawRect(left, top, right, bottom, p)
     }
 
-    /** Iso-Raute um einen Mittelpunkt. */
+    /** Iso diamond around a center point. */
     fun diamond(cx: Float, cy: Float, halfW: Float, halfH: Float): Path = Path().apply {
         moveTo(cx, cy - halfH)
         lineTo(cx + halfW, cy)
@@ -180,7 +180,7 @@ object PaintKit {
         close()
     }
 
-    /** Geschlossenes Vieleck aus x/y-Paaren. */
+    /** Closed polygon from x/y pairs. */
     fun poly(vararg xy: Float): Path = Path().apply {
         moveTo(xy[0], xy[1])
         for (i in 2 until xy.size step 2) lineTo(xy[i], xy[i + 1])
@@ -188,41 +188,41 @@ object PaintKit {
     }
 
     /**
-     * Ein Iso-Quader, der auf einer Kachelmitte steht: Deckel-Raute plus
-     * linke und rechte Seitenfläche, jede mit Verlauf. Grundbaustein fast
-     * aller Requisiten.
+     * An iso cuboid standing on a tile center: top diamond plus
+     * left and right side faces, each with a gradient. Basic building block
+     * of almost all props.
      */
     fun cube(
         canvas: Canvas, cx: Float, baseY: Float,
         halfW: Float, halfH: Float, height: Float, color: Int,
     ) {
         val topY = baseY - height
-        val unten = baseY + halfH
+        val bottom = baseY + halfH
         canvas.drawPath(
-            poly(cx - halfW, topY, cx, topY + halfH, cx, unten, cx - halfW, baseY),
-            verlauf(0f, topY, 0f, unten, kalt(color, 0.76f), kalt(color, 0.50f)),
+            poly(cx - halfW, topY, cx, topY + halfH, cx, bottom, cx - halfW, baseY),
+            gradient(0f, topY, 0f, bottom, cool(color, 0.76f), cool(color, 0.50f)),
         )
         canvas.drawPath(
-            poly(cx + halfW, topY, cx, topY + halfH, cx, unten, cx + halfW, baseY),
-            verlauf(0f, topY, 0f, unten, warm(color, 1.02f), warm(color, 0.72f, 4)),
+            poly(cx + halfW, topY, cx, topY + halfH, cx, bottom, cx + halfW, baseY),
+            gradient(0f, topY, 0f, bottom, warm(color, 1.02f), warm(color, 0.72f, 4)),
         )
         canvas.drawPath(
             diamond(cx, topY, halfW, halfH),
-            verlauf(cx - halfW, 0f, cx + halfW, 0f, warm(color, 1.10f), warm(color, 1.34f, 16)),
+            gradient(cx - halfW, 0f, cx + halfW, 0f, warm(color, 1.10f), warm(color, 1.34f, 16)),
         )
-        // Lichtkante an den vorderen Deckelkanten
-        val kante = line(withAlpha(warm(color, 1.7f, 30), 150), halfH * 0.07f)
-        canvas.drawLine(cx - halfW, topY, cx, topY + halfH, kante)
-        canvas.drawLine(cx, topY + halfH, cx + halfW, topY, kante)
+        // Light edge along the front top edges
+        val edge = line(withAlpha(warm(color, 1.7f, 30), 150), halfH * 0.07f)
+        canvas.drawLine(cx - halfW, topY, cx, topY + halfH, edge)
+        canvas.drawLine(cx, topY + halfH, cx + halfW, topY, edge)
     }
 
-    /** Dezente Außenkanten um einen Iso-Quader — dieselbe Geometrie wie [cube]. */
+    /** Subtle outer edges around an iso cuboid – the same geometry as [cube]. */
     fun cubeEdges(
         canvas: Canvas, cx: Float, baseY: Float,
         halfW: Float, halfH: Float, height: Float, color: Int, width: Float,
     ) {
         val topY = baseY - height
-        val edge = line(withAlpha(kalt(color, 0.28f), 150), width * 0.6f)
+        val edge = line(withAlpha(cool(color, 0.28f), 150), width * 0.6f)
         canvas.drawLine(cx - halfW, topY, cx - halfW, baseY, edge)
         canvas.drawLine(cx + halfW, topY, cx + halfW, baseY, edge)
         canvas.drawLine(cx - halfW, baseY, cx, baseY + halfH, edge)
@@ -230,80 +230,80 @@ object PaintKit {
     }
 
     /**
-     * Zeichnet in die linke Seitenfläche eines Quaders: x läuft 0..[halfW]
-     * nach vorn, y von 0 (Boden) nach oben ins Negative. Nur geschert, nicht
-     * skaliert — Strichbreiten bleiben erhalten.
+     * Draws into the left side face of a cuboid: x runs 0..[halfW]
+     * forward, y from 0 (floor) upward into the negative. Only sheared, not
+     * scaled – stroke widths are preserved.
      */
-    inline fun linkeSeite(canvas: Canvas, cx: Float, baseY: Float, halfW: Float, halfH: Float, malen: () -> Unit) {
+    inline fun leftSide(canvas: Canvas, cx: Float, baseY: Float, halfW: Float, halfH: Float, block: () -> Unit) {
         canvas.save()
         canvas.translate(cx - halfW, baseY)
         canvas.skew(0f, halfH / halfW)
-        malen()
+        block()
         canvas.restore()
     }
 
-    /** Wie [linkeSeite] für die rechte Fläche: x läuft 0..[halfW] von der Vorderkante nach hinten. */
-    inline fun rechteSeite(canvas: Canvas, cx: Float, baseY: Float, halfW: Float, halfH: Float, malen: () -> Unit) {
+    /** Like [leftSide] for the right face: x runs 0..[halfW] from the front edge toward the back. */
+    inline fun rightSide(canvas: Canvas, cx: Float, baseY: Float, halfW: Float, halfH: Float, block: () -> Unit) {
         canvas.save()
         canvas.translate(cx, baseY + halfH)
         canvas.skew(0f, -halfH / halfW)
-        malen()
+        block()
         canvas.restore()
     }
 
     /**
-     * Zeichnet in eine waagerechte Iso-Fläche: (0,0) ist die hintere Ecke,
-     * (1,0) die rechte, (0,1) die linke. [halfW]/[halfH] sind die halben
-     * Rautenmaße, [topY] die Höhe der Rautenmitte.
+     * Draws into a horizontal iso area: (0,0) is the back corner,
+     * (1,0) the right one, (0,1) the left one. [halfW]/[halfH] are the half
+     * diamond dimensions, [topY] the height of the diamond center.
      */
-    inline fun flaeche(canvas: Canvas, cx: Float, topY: Float, halfW: Float, halfH: Float, malen: () -> Unit) {
+    inline fun area(canvas: Canvas, cx: Float, topY: Float, halfW: Float, halfH: Float, block: () -> Unit) {
         canvas.save()
         canvas.concat(isoMatrix(cx, topY - halfH, halfW, halfH))
-        malen()
+        block()
         canvas.restore()
     }
 
-    /** Abbildung Kachelkoordinaten → Iso-Fläche mit Ursprung ([x0], [y0]). */
+    /** Mapping from tile coordinates → iso area with origin ([x0], [y0]). */
     fun isoMatrix(x0: Float, y0: Float, halfW: Float, halfH: Float): Matrix = Matrix().apply {
         setValues(floatArrayOf(halfW, -halfW, x0, halfH, halfH, y0, 0f, 0f, 1f))
     }
 
-    /** Stehender Zylinder (Fass, Kessel, Brunnen). */
+    /** Standing cylinder (barrel, kettle, fountain). */
     fun cylinder(
         canvas: Canvas, cx: Float, baseY: Float,
         radius: Float, height: Float, color: Int,
     ) {
         val topY = baseY - height
         val oval = radius * 0.5f
-        mantel(canvas, cx, topY, baseY, radius, radius, color)
+        cylinderWall(canvas, cx, topY, baseY, radius, radius, color)
         canvas.drawOval(
             RectF(cx - radius, topY - oval, cx + radius, topY + oval),
-            verlauf(cx - radius, 0f, cx + radius, 0f, warm(color, 1.05f), warm(color, 1.35f, 18)),
+            gradient(cx - radius, 0f, cx + radius, 0f, warm(color, 1.05f), warm(color, 1.35f, 18)),
         )
     }
 
-    /** Nur die runde Außenwand, oben [rOben], unten [rUnten] breit — mit weichem Glanz rechts. */
-    fun mantel(canvas: Canvas, cx: Float, topY: Float, baseY: Float, rOben: Float, rUnten: Float, color: Int) {
-        val r = maxOf(rOben, rUnten)
+    /** Only the round outer wall, [rTop] wide at the top, [rBottom] at the bottom – with a soft gloss on the right. */
+    fun cylinderWall(canvas: Canvas, cx: Float, topY: Float, baseY: Float, rTop: Float, rBottom: Float, color: Int) {
+        val r = maxOf(rTop, rBottom)
         val form = Path().apply {
-            moveTo(cx - rOben, topY)
-            lineTo(cx - rUnten, baseY)
-            quadTo(cx - rUnten * 0.9f, baseY + rUnten * 0.5f, cx, baseY + rUnten * 0.5f)
-            quadTo(cx + rUnten * 0.9f, baseY + rUnten * 0.5f, cx + rUnten, baseY)
-            lineTo(cx + rOben, topY)
+            moveTo(cx - rTop, topY)
+            lineTo(cx - rBottom, baseY)
+            quadTo(cx - rBottom * 0.9f, baseY + rBottom * 0.5f, cx, baseY + rBottom * 0.5f)
+            quadTo(cx + rBottom * 0.9f, baseY + rBottom * 0.5f, cx + rBottom, baseY)
+            lineTo(cx + rTop, topY)
             close()
         }
-        canvas.drawPath(form, verlauf(cx - r, 0f, cx + r * 0.45f, 0f, kalt(color, 0.48f), warm(color, 1.20f, 16)))
-        canvas.drawPath(form, verlauf(cx + r * 0.45f, 0f, cx + r, 0f, withAlpha(color, 0), kalt(withAlpha(color, 190), 0.55f, 4)))
+        canvas.drawPath(form, gradient(cx - r, 0f, cx + r * 0.45f, 0f, cool(color, 0.48f), warm(color, 1.20f, 16)))
+        canvas.drawPath(form, gradient(cx + r * 0.45f, 0f, cx + r, 0f, withAlpha(color, 0), cool(withAlpha(color, 190), 0.55f, 4)))
     }
 
     /**
-     * Weicher Bodenschatten: ein dunkler Kontaktfleck direkt unter dem Ding und
-     * ein größerer, der vom Licht weg fällt ([dx]/[dy] in Anteilen von [halfW]).
+     * Soft ground shadow: a dark contact blot directly under the object and
+     * a larger one that falls away from the light ([dx]/[dy] as fractions of [halfW]).
      */
     fun dropShadow(canvas: Canvas, cx: Float, cy: Float, halfW: Float, dx: Float = -0.45f, dy: Float = 0.2f) {
-        fleck(canvas, cx + halfW * dx, cy + halfW * dy, halfW * 1.75f, halfW * 0.78f, withAlpha(SCHATTEN, 120))
-        fleck(canvas, cx, cy, halfW * 1.25f, halfW * 0.56f, withAlpha(SCHATTEN, 165))
+        blot(canvas, cx + halfW * dx, cy + halfW * dy, halfW * 1.75f, halfW * 0.78f, withAlpha(SHADOW, 120))
+        blot(canvas, cx, cy, halfW * 1.25f, halfW * 0.56f, withAlpha(SHADOW, 165))
     }
 
     fun roundedRect(l: Float, t: Float, r: Float, b: Float, radius: Float): Path =

@@ -7,12 +7,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-// Robolectric wegen android.graphics.Paint.
+// Robolectric because of android.graphics.Paint.
 @RunWith(RobolectricTestRunner::class)
 class PaintKitTest {
 
     @Test
-    fun `solid liefert je Farbe dieselbe gecachte Instanz`() {
+    fun `solid returns the same cached instance per color`() {
         val a = PaintKit.solid(0xFF123456.toInt())
         val b = PaintKit.solid(0xFF123456.toInt())
         assertSame(a, b)
@@ -21,15 +21,15 @@ class PaintKitTest {
     }
 
     @Test
-    fun `line cached je Farbe UND Breite`() {
+    fun `line caches per color AND width`() {
         val a = PaintKit.line(0xFF123456.toInt(), 4f)
         assertSame(a, PaintKit.line(0xFF123456.toInt(), 4f))
         assertEquals(4f, a.strokeWidth)
-        // Gleiche Farbe, andere Breite → eigene Instanz
+        // Same color, different width → separate instance
         val b = PaintKit.line(0xFF123456.toInt(), 8f)
         assertNotSame(a, b)
         assertEquals(8f, b.strokeWidth)
-        // Gleiche Breite, andere Farbe → eigene Instanz
+        // Same width, different color → separate instance
         assertNotSame(a, PaintKit.line(0xFF654321.toInt(), 4f))
     }
 }

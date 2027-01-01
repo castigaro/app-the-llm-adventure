@@ -7,10 +7,10 @@ import com.appsonar.common.llm.ProviderSettingsController
 import com.appsonar.thellmadventure.databinding.ActivityAppSettingsBinding
 
 /**
- * App-Einstellungen: KI-Anbindung (Provider, API-Key, Modell, Kosten) über
- * den ProviderSettingsController aus der Common Lib. BEWUSST getrennt von den
- * Spiel-Einstellungen (Audio/Vollbild) — erreichbar nur über das App-Menü
- * auf dem Hauptbildschirm, nie aus dem laufenden Spiel.
+ * App settings: AI connection (provider, API key, model, costs) via
+ * the ProviderSettingsController from the common lib. DELIBERATELY separate from
+ * the game settings (audio/fullscreen) – reachable only via the app menu
+ * on the main screen, never from the running game.
  */
 class AppSettingsActivity : AppCompatActivity() {
 
@@ -21,7 +21,7 @@ class AppSettingsActivity : AppCompatActivity() {
         setSupportActionBar(binding.toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
-        ProviderSettingsController(this, binding.providerSettings, ModelSet.AKTUELL)
+        ProviderSettingsController(this, binding.providerSettings, ModelSet.CURRENT)
     }
 
     override fun onSupportNavigateUp(): Boolean {

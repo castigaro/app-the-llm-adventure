@@ -10,13 +10,13 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Sprachausgabe per Android Text-to-Speech — portiert von Kap Krakenzahn.
- * Da die Figuren hier zur Laufzeit von der KI erschaffen werden, gibt es
- * keine fest hinterlegten Stimmen: Tonhöhe/Tempo werden pro Figur stabil
- * aus ihrer Id abgeleitet ([voiceFor]). Abschaltbar über [AppSettings].
+ * Speech output via Android text-to-speech – ported from Kap Krakenzahn.
+ * Since the characters here are created by the AI at runtime, there are
+ * no fixed voices: pitch/rate are derived stably per character from
+ * its id ([voiceFor]). Can be switched off via [AppSettings].
  *
- * [onSpeaking] meldet Sprech-Beginn und -Ende auf dem Main-Thread, damit
- * die Musik währenddessen geduckt werden kann.
+ * [onSpeaking] reports start and end of speech on the main thread, so that
+ * the music can be ducked in the meantime.
  */
 class Speaker(context: Context, private val onSpeaking: ((Boolean) -> Unit)? = null) {
 
@@ -41,7 +41,7 @@ class Speaker(context: Context, private val onSpeaking: ((Boolean) -> Unit)? = n
         }
     }
 
-    /** Spricht Text; Default ist die neutrale Erzählstimme. */
+    /** Speaks text; the default is the neutral narrator voice. */
     fun speak(context: Context, text: String, pitch: Float = 1f, rate: Float = 1f) {
         if (text.isBlank() || !ready || !AppSettings.isTtsEnabled(context)) return
         val t = tts ?: return
@@ -63,15 +63,15 @@ class Speaker(context: Context, private val onSpeaking: ((Boolean) -> Unit)? = n
         emitSpeaking(false)
     }
 
-    /** Die TTS-Callbacks kommen auf einem Hintergrund-Thread. */
+    /** The TTS callbacks arrive on a background thread. */
     private fun emitSpeaking(speaking: Boolean) {
         main.post { onSpeaking?.invoke(speaking) }
     }
 
     companion object {
         /**
-         * Stabile Stimme pro Figur: Tonhöhe ~0.75–1.40, Tempo ~0.85–1.15,
-         * deterministisch aus der Figuren-Id abgeleitet.
+         * Stable voice per character: pitch ~0.75–1.40, rate ~0.85–1.15,
+         * derived deterministically from the character id.
          */
         fun voiceFor(npcId: String): Pair<Float, Float> {
             val h = abs(npcId.hashCode())

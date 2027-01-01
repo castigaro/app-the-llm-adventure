@@ -17,11 +17,11 @@ import com.appsonar.thellmadventure.api.LlmClient
 import com.appsonar.thellmadventure.api.MutationApi
 import com.appsonar.thellmadventure.api.ParcelGenApi
 import com.appsonar.thellmadventure.api.RoomGenApi
-import com.appsonar.thellmadventure.audio.Boden
+import com.appsonar.thellmadventure.audio.Floor
 import com.appsonar.thellmadventure.audio.MusicDirector
 import com.appsonar.thellmadventure.audio.Sfx
 import com.appsonar.thellmadventure.audio.Speaker
-import com.appsonar.thellmadventure.audio.Umgebung
+import com.appsonar.thellmadventure.audio.Ambience
 import com.appsonar.thellmadventure.data.AppSettings
 import com.appsonar.thellmadventure.data.DialogMessage
 import com.appsonar.thellmadventure.data.GameSave
@@ -30,7 +30,7 @@ import com.appsonar.thellmadventure.databinding.ActivityGameBinding
 import com.appsonar.thellmadventure.game.Effect
 import com.appsonar.thellmadventure.game.GameEngine
 import com.appsonar.thellmadventure.game.GoalChecker
-import com.appsonar.thellmadventure.hintergrund.KiDienst
+import com.appsonar.thellmadventure.background.AiService
 import com.appsonar.thellmadventure.render.IsoView
 import com.appsonar.thellmadventure.ui.CraftingController
 import com.appsonar.thellmadventure.ui.InventoryBarAdapter
@@ -53,12 +53,12 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * Der Spielbildschirm: isometrische Spielfläche mit Kamera, HUD, Inventar
- * und In-Game-Menü. Bewusst getrennt vom App-Menü (Provider-/API-Key-
- * Einstellungen sind hier NICHT erreichbar — nur über den Hauptbildschirm).
+ * The game screen: isometric play area with camera, HUD, inventory
+ * and in-game menu. Deliberately separate from the app menu (provider/API key
+ * settings are NOT reachable here – only via the main screen).
  *
- * Autosave nach jeder zustandsändernden Aktion (Kap-Krakenzahn-Muster):
- * Raumwechsel, Aufnehmen, Menü-Aktionen, onPause.
+ * Autosave after every state-changing action (Kap-Krakenzahn pattern):
+ * room change, pickup, menu actions, onPause.
  */
 class GameActivity : AppCompatActivity(), IsoView.Listener {
 
@@ -76,7 +76,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     private lateinit var music: MusicDirector
     private lateinit var speaker: Speaker
 
-    /** Die letzten Meldungen der Kommentarzeile, neueste zuletzt. */
+    /** The latest messages of the comment bar, newest last. */
     private val recentComments = ArrayDeque<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,10 +116,10 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             onCombine = ::onCraftCombine,
         )
         music = MusicDirector(this)
-        Sfx.vorbereiten()
+        Sfx.prepare()
         speaker = Speaker(this) { speaking -> music.duck(speaking) }
 
-        // Zurück-Taste schließt zuerst offene Overlays.
+        // The back button closes open overlays first.
         onBackPressedDispatcher.addCallback(this) {
             when {
                 binding.craftOverlay.root.visibility == View.VISIBLE -> crafting.close()
@@ -132,17 +132,17 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             }
         }
 
-        if (save.roomId == GameSave.ORT_DRAUSSEN) {
+        if (save.roomId == GameSave.PLACE_OUTDOORS) {
             enterOutdoor(save.ptx to save.pty)
         } else {
             enterRoom(save.roomId, save.ptx to save.pty)
         }
         refreshInventory()
 
-        // Beim allerersten Start die Prämisse erzählen — sie bleibt als
-        // antippbare Meldung stehen und wird (falls aktiv) vorgelesen.
+        // On the very first start, tell the premise – it stays as a
+        // tappable message and is read aloud (if enabled).
         if (save.playtimeMs == 0L) {
-            save.world.story?.praemisse?.takeIf { it.isNotBlank() }?.let { comment(it) }
+            save.world.story?.premise?.takeIf { it.isNotBlank() }?.let { comment(it) }
         }
     }
 
@@ -155,9 +155,9 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     override fun onResume() {
         super.onResume()
         resumedAt = System.currentTimeMillis()
-        // Läuft noch eine Generierung, bleibt die Spielfläche ruhig (siehe setLoading).
+        // While a generation is still running, the play area stays still (see setLoading).
         binding.isoView.animate = !busy
-        binding.isoView.einfach = AppSettings.isSimpleGraphics(this)
+        binding.isoView.simple = AppSettings.isSimpleGraphics(this)
         applyFullscreen(AppSettings.isFullscreen(this))
         playRoomMusic()
     }
@@ -168,46 +168,46 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         speaker.stop()
         music.stop()
         save.playtimeMs += System.currentTimeMillis() - resumedAt
-        // Während die KI baut, gehört die Welt dem IO-Thread — er sichert sie danach selbst.
+        // While the AI is building, the world belongs to the IO thread – it saves it itself afterwards.
         if (!busy) autosave()
     }
 
-    /** Spielt die Melodie des aktuellen Orts (manifestierte KI-Melodie oder eingebaute). */
+    /** Plays the melody of the current place (manifested AI melody or a built-in one). */
     private fun playRoomMusic() {
-        if (save.roomId == GameSave.ORT_DRAUSSEN) {
+        if (save.roomId == GameSave.PLACE_OUTDOORS) {
             val parcel = save.world.outdoor?.parcelForTile(save.ptx, save.pty) ?: return
-            umgebungAnpassen(save.ptx, save.pty)
+            adjustAmbience(save.ptx, save.pty)
             music.switchTo(parcel.id, parcel.melodyId?.let { save.world.melodies[it] })
             return
         }
         val room = save.world.room(save.roomId) ?: return
         val spec = room.melodyId?.let { save.world.melodies[it] }
-        // Die Geräusche sind schneller gerechnet als die Musik — sie füllen die Pause.
-        umgebungAnpassen(save.ptx, save.pty)
+        // The sounds render faster than the music – they fill the gap.
+        adjustAmbience(save.ptx, save.pty)
         music.switchTo(room.id, spec)
     }
 
-    /** Feuer, Wasser, Vögel …: je nach Ort und Abstand lauter oder leiser. */
-    private fun umgebungAnpassen(tx: Int, ty: Int) {
+    /** Fire, water, birds …: louder or quieter depending on place and distance. */
+    private fun adjustAmbience(tx: Int, ty: Int) {
         val map = save.world.outdoor
-        music.umgebung(
-            if (save.roomId == GameSave.ORT_DRAUSSEN && map != null) Umgebung.draussen(map, tx, ty)
-            else save.world.room(save.roomId)?.let { Umgebung.imRaum(it, tx, ty) }.orEmpty(),
+        music.ambience(
+            if (save.roomId == GameSave.PLACE_OUTDOORS && map != null) Ambience.outdoors(map, tx, ty)
+            else save.world.room(save.roomId)?.let { Ambience.inRoom(it, tx, ty) }.orEmpty(),
         )
     }
 
-    override fun onSchritt(tx: Int, ty: Int) {
-        val boden = if (save.roomId == GameSave.ORT_DRAUSSEN) {
-            Boden.draussen(save.world.outdoor?.terrainAt(tx, ty))
+    override fun onFootstep(tx: Int, ty: Int) {
+        val floor = if (save.roomId == GameSave.PLACE_OUTDOORS) {
+            Floor.outdoors(save.world.outdoor?.terrainAt(tx, ty))
         } else {
             val room = save.world.room(save.roomId) ?: return
-            Boden.imRaum(room.palette, aufTeppich = room.propAt(tx, ty)?.type == PropType.TEPPICH)
+            Floor.inRoom(room.palette, onCarpet = room.propAt(tx, ty)?.type == PropType.TEPPICH)
         }
-        Sfx.schritt(this, boden)
-        umgebungAnpassen(tx, ty)
+        Sfx.footstep(this, floor)
+        adjustAmbience(tx, ty)
     }
 
-    // ---- Ort & Bewegung -----------------------------------------------------
+    // ---- Place & movement ---------------------------------------------------
 
     private fun enterRoom(roomId: String, tile: Pair<Int, Int>) {
         val room = save.world.room(roomId) ?: return
@@ -219,13 +219,13 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         playRoomMusic()
     }
 
-    /** Auf die Außenkarte wechseln; [tile] ist eine GLOBALE Kachel. */
+    /** Switches to the outdoor map; [tile] is a GLOBAL tile. */
     private fun enterOutdoor(tile: Pair<Int, Int>) {
         val outdoor = save.world.outdoor ?: return
-        save.roomId = GameSave.ORT_DRAUSSEN
+        save.roomId = GameSave.PLACE_OUTDOORS
         save.ptx = tile.first
         save.pty = tile.second
-        binding.isoView.bindKarte(outdoor, tile)
+        binding.isoView.bindMap(outdoor, tile)
         binding.roomLabel.text =
             outdoor.parcelForTile(tile.first, tile.second)?.name ?: getString(R.string.app_name)
         playRoomMusic()
@@ -236,14 +236,14 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         val target = door.targetRoomId
         when {
             door.locked -> {
-                Sfx.play(this, Sfx.VERSCHLOSSEN)
+                Sfx.play(this, Sfx.LOCKED)
                 comment(door.lockHint ?: getString(R.string.door_locked))
             }
             target == null -> generateRoom(door)
-            target.startsWith(RoomGenApi.WELT_PREFIX) -> {
-                // Tür nach draußen: vor die Gebäudetür auf die Karte treten.
+            target.startsWith(RoomGenApi.WORLD_PREFIX) -> {
+                // Door to the outside: step onto the map in front of the building door.
                 val building = save.world.outdoor?.buildings
-                    ?.get(target.removePrefix(RoomGenApi.WELT_PREFIX)) ?: return
+                    ?.get(target.removePrefix(RoomGenApi.WORLD_PREFIX)) ?: return
                 Sfx.play(this, Sfx.DOOR)
                 enterOutdoor(building.doorTile())
                 comment(getString(R.string.outdoor_entered))
@@ -265,13 +265,13 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         val target = building.targetRoomId
         when {
             building.locked -> {
-                Sfx.play(this, Sfx.VERSCHLOSSEN)
+                Sfx.play(this, Sfx.LOCKED)
                 comment(building.lockHint ?: getString(R.string.building_locked))
             }
             target == null -> generateInterior(building)
             else -> {
                 val targetRoom = save.world.room(target) ?: return
-                val entry = entryTile(targetRoom, from = "${RoomGenApi.WELT_PREFIX}${building.id}")
+                val entry = entryTile(targetRoom, from = "${RoomGenApi.WORLD_PREFIX}${building.id}")
                 Sfx.play(this, Sfx.DOOR)
                 enterRoom(target, entry)
                 comment(getString(R.string.room_entered, targetRoom.name))
@@ -284,76 +284,76 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         generateParcel(gx, gy)
     }
 
-    /** Unentdeckte Tür → Raum von der KI erzeugen lassen (mit Lade-Overlay). */
+    /** Undiscovered door → have the AI generate the room (with loading overlay). */
     private fun generateRoom(door: Door) {
         val origin = save.world.room(save.roomId) ?: return
-        erschaffen(
+        create(
             "Raum-Generierung", R.string.room_generating, R.string.door_stuck,
             { RoomGenApi.generate(this, save, origin, door) },
-        ) { room -> betreteNeuenRaum(room, from = origin.id) }
+        ) { room -> enterNewRoom(room, from = origin.id) }
     }
 
-    /** Gebäude mit unentdecktem Inneren → Innenraum von der KI erzeugen lassen. */
+    /** Building with an undiscovered interior → have the AI generate the interior. */
     private fun generateInterior(building: Building) {
-        erschaffen(
+        create(
             "Innenraum-Generierung", R.string.room_generating, R.string.door_stuck,
             { RoomGenApi.generateInterior(this, save, building) },
-        ) { room -> betreteNeuenRaum(room, from = "${RoomGenApi.WELT_PREFIX}${building.id}") }
+        ) { room -> enterNewRoom(room, from = "${RoomGenApi.WORLD_PREFIX}${building.id}") }
     }
 
-    /** Nebelrand → Nachbarparzelle von der KI erzeugen lassen. */
+    /** Fog edge → have the AI generate the neighboring parcel. */
     private fun generateParcel(gx: Int, gy: Int) {
         if (save.world.outdoor?.parcelAt(gx, gy) != null) return
-        erschaffen(
+        create(
             "Parzellen-Generierung", R.string.land_forming, R.string.fog_stays,
             { ParcelGenApi.generate(this, save, gx, gy) },
         ) { parcel ->
-            // Kein Ortswechsel: der Nebel weicht, die Karte wächst weiter.
-            // Die Terrain-Pictures der Nachbarn sind jetzt veraltet (Säume).
-            binding.isoView.kartenCacheLeeren()
-            Sfx.play(this, Sfx.NEBEL)
+            // No change of place: the fog clears, the map keeps growing.
+            // The terrain pictures of the neighbors are outdated now (seams).
+            binding.isoView.clearMapCache()
+            Sfx.play(this, Sfx.FOG)
             binding.roomLabel.text =
                 save.world.outdoor?.parcelForTile(save.ptx, save.pty)?.name ?: parcel.name
             commentNewPlace(parcel.name)
         }
     }
 
-    private fun betreteNeuenRaum(room: Room, from: String) {
+    private fun enterNewRoom(room: Room, from: String) {
         Sfx.play(this, Sfx.DOOR)
         enterRoom(room.id, entryTile(room, from))
         commentNewPlace(room.name)
     }
 
     /**
-     * Lässt die KI einen neuen Ort erschaffen. Der Aufruf übersteht das
-     * Minimieren ([KiDienst]); die neue Welt wird sofort gesichert, gezeigt
-     * (und vertont) wird sie erst, wenn der Spieler wieder hinsieht.
+     * Has the AI create a new place. The call survives minimizing
+     * ([AiService]); the new world is saved right away, but it is shown
+     * (and given sound) only once the player looks again.
      */
-    private fun <T> erschaffen(
-        wo: String,
-        ladetext: Int,
-        misserfolg: Int,
-        bauen: () -> T,
-        zeigen: (T) -> Unit,
+    private fun <T> create(
+        where: String,
+        loadingText: Int,
+        failure: Int,
+        build: () -> T,
+        show: (T) -> Unit,
     ) {
         if (busy) return
-        setLoading(true, getString(ladetext))
+        setLoading(true, getString(loadingText))
         lifecycleScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    KiDienst.waehrend(this@GameActivity) { bauen() }.also { SaveStore.update(this@GameActivity, save) }
+                    AiService.during(this@GameActivity) { build() }.also { SaveStore.update(this@GameActivity, save) }
                 }
             }
             withResumed {
                 setLoading(false, "")
                 result.onSuccess {
-                    zeigen(it)
+                    show(it)
                     autosave()
                 }.onFailure { error ->
-                    // Ursache ins Logcat — MIUI verschluckt Stacktraces von Log.e gern.
-                    android.util.Log.e("LlmAdventure", "$wo fehlgeschlagen: $error / Ursache: ${error.cause}")
-                    // Kein Offline-Inhalt: Tür „klemmt", Nebel „weicht nicht" — erneut versuchbar.
-                    comment(getString(misserfolg))
+                    // Cause into Logcat – MIUI tends to swallow stack traces from Log.e.
+                    android.util.Log.e("LlmAdventure", "$where fehlgeschlagen: $error / Ursache: ${error.cause}")
+                    // No offline content: the door "is stuck", the fog "won't clear" – can be retried.
+                    comment(getString(failure))
                     (error as? LlmClient.ApiException)?.message?.let {
                         android.widget.Toast.makeText(this@GameActivity, it, android.widget.Toast.LENGTH_LONG).show()
                     }
@@ -362,11 +362,11 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         }
     }
 
-    /** Meldung nach neu erschaffenem Ort — mit einmaligem Wachstums-Hinweis. */
+    /** Message after a newly created place – with a one-time growth hint. */
     private fun commentNewPlace(name: String) {
-        if (!save.growthHintShown && save.world.orteCount() >= Limits.MAX_ORTE) {
-            // Kein Hard-Cap: einmal pro Spielstand darauf hinweisen,
-            // dass weitere Orte die KI-Anfragen wachsen lassen.
+        if (!save.growthHintShown && save.world.placeCount() >= Limits.MAX_PLACES) {
+            // No hard cap: point out once per save game
+            // that more places make the AI requests grow.
             save.growthHintShown = true
             comment(getString(R.string.world_growth_hint))
         } else {
@@ -378,13 +378,13 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         busy = loading
         binding.loadingOverlay.root.visibility = if (loading) View.VISIBLE else View.GONE
         binding.loadingOverlay.loadingText.text = text
-        // Während der Generierung ruht die Spielfläche: spart Strom und
-        // verhindert, dass der Zeichen-Thread die halb gebaute Karte liest,
-        // die der IO-Thread gerade manifestiert.
+        // During generation the play area rests: this saves power and
+        // prevents the drawing thread from reading the half-built map
+        // that the IO thread is manifesting right now.
         binding.isoView.animate = !loading
     }
 
-    /** Eintrittskachel im Zielraum: eine Kachel einwärts der Rücktür. */
+    /** Entry tile in the target room: one tile inward from the back door. */
     private fun entryTile(targetRoom: Room, from: String): Pair<Int, Int> {
         val backDoor = targetRoom.doors.firstOrNull { it.targetRoomId == from }
             ?: return targetRoom.w / 2 to targetRoom.h / 2
@@ -402,12 +402,12 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         rememberPlayerTile()
         val active = activeItemId?.let { save.world.items[it] }
 
-        // 1) „Benutze [Gegenstand] mit [Requisite]" → KI-Schiedsrichter
+        // 1) "Use [item] with [prop]" → AI referee
         if (active != null && active.holder == Item.HOLDER_INVENTORY) {
             runMutation(prop, active)
             return
         }
-        // 2) Offen liegender Gegenstand → aufnehmen (verschwindet aus dem Raum)
+        // 2) Item lying in the open → pick it up (disappears from the room)
         val itemId = prop.itemId
         if (itemId != null && prop.states["verschlossen"] != true) {
             val item = save.world.items[itemId]
@@ -419,14 +419,14 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             checkGoal()
             return
         }
-        // 3) Sonst: die Requisite ohne Gegenstand benutzen → KI-Schiedsrichter
+        // 3) Otherwise: use the prop without an item → AI referee
         runMutation(prop, null)
     }
 
     private fun runMutation(prop: Prop, withItem: Item?) {
         if (busy) return
-        Sfx.fuer(prop.type)?.let { Sfx.play(this, it) }
-        // Cache-Treffer laufen sofort und offline (keine Effekte mehr).
+        Sfx.forProp(prop.type)?.let { Sfx.play(this, it) }
+        // Cache hits run immediately and offline (no more effects).
         setLoading(true, getString(R.string.room_generating))
         lifecycleScope.launch {
             val result = runCatching {
@@ -436,7 +436,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             }
             setLoading(false, "")
             result.onSuccess { res ->
-                if (!res.gecacht) GameEngine.apply(save, res.effekte)
+                if (!res.cached) GameEngine.apply(save, res.effects)
                 comment(res.text)
                 activeItemId = null
                 refreshInventory()
@@ -470,8 +470,8 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         val (tx, ty) = binding.isoView.playerTile()
         save.ptx = tx
         save.pty = ty
-        // Draußen: Gebietsname und Musik folgen der aktuellen Parzelle.
-        if (save.roomId == GameSave.ORT_DRAUSSEN) {
+        // Outdoors: area name and music follow the current parcel.
+        if (save.roomId == GameSave.PLACE_OUTDOORS) {
             save.world.outdoor?.parcelForTile(tx, ty)?.let { parcel ->
                 if (binding.roomLabel.text != parcel.name) {
                     binding.roomLabel.text = parcel.name
@@ -481,7 +481,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         }
     }
 
-    // ---- Inventar --------------------------------------------------------------
+    // ---- Inventory -------------------------------------------------------------
 
     private fun onInventoryTap(item: Item) {
         activeItemId = if (activeItemId == item.id) null else item.id
@@ -493,8 +493,8 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     }
 
     private fun refreshInventory() {
-        // Zustandsänderungen (Aufnehmen, Effekte, Craften) sollen sofort
-        // sichtbar werden — die gestufte Animationsschleife könnte gerade ruhen.
+        // State changes (pickup, effects, crafting) should become visible
+        // right away – the tiered animation loop might be resting just now.
         binding.isoView.invalidate()
         val inventory = save.world.inventory()
         barAdapter.submit(inventory, activeItemId)
@@ -524,7 +524,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
 
     // ---- HUD ---------------------------------------------------------------
 
-    /** Zeigt eine Meldung an, bis der Spieler sie antippt; merkt die letzten drei. */
+    /** Shows a message until the player taps it; remembers the last three. */
     private fun comment(text: String) {
         binding.commentBar.text = text
         binding.commentBar.visibility = View.VISIBLE
@@ -544,11 +544,11 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             .show()
     }
 
-    // ---- In-Game-Menü (getrennt vom App-Menü) --------------------------------
+    // ---- In-game menu (separate from the app menu) ---------------------------
 
     private fun showMenu() {
         val fullscreen = AppSettings.isFullscreen(this)
-        val optionen = arrayOf(
+        val options = arrayOf(
             getString(R.string.game_save),
             getString(R.string.game_save_as_story),
             getString(R.string.game_settings),
@@ -557,7 +557,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         )
         AlertDialog.Builder(this)
             .setTitle(R.string.game_menu_title)
-            .setItems(optionen) { _, which ->
+            .setItems(options) { _, which ->
                 when (which) {
                     0 -> saveNamedSlot()
                     1 -> saveAsStory()
@@ -573,12 +573,12 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             .show()
     }
 
-    /** „Als neue Geschichte sichern": Schnappschuss der Welt als Startvorlage. */
+    /** „Als neue Geschichte sichern": snapshot of the world as a starting template. */
     private fun saveAsStory() {
         rememberPlayerTile()
         autosave()
         val input = android.widget.EditText(this).apply {
-            setText(save.world.story?.titel ?: save.name)
+            setText(save.world.story?.title ?: save.name)
             setSelection(text.length)
         }
         AlertDialog.Builder(this)
@@ -617,7 +617,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         SaveStore.update(this, save)
     }
 
-    // ---- Dialog (Optionen-basiert) -------------------------------------------
+    // ---- Dialog (option-based) -----------------------------------------------
 
     private fun openDialog(npc: Npc) {
         if (busy) return
@@ -639,18 +639,18 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             }
             setDialogLoading(false)
             result.onSuccess { turn ->
-                // Verlauf fortschreiben: gewählte Antwort + NPC-Rede
+                // Extend the history: chosen answer + NPC speech
                 chosen?.let { save.historyFor(npc.id).add(DialogMessage(DialogMessage.ROLE_PLAYER, it)) }
-                save.historyFor(npc.id).add(DialogMessage(DialogMessage.ROLE_NPC, turn.sag))
-                GameEngine.apply(save, turn.effekte)
+                save.historyFor(npc.id).add(DialogMessage(DialogMessage.ROLE_NPC, turn.say))
+                GameEngine.apply(save, turn.effects)
                 showDialogTurn(npc, turn)
                 val (pitch, rate) = Speaker.voiceFor(npc.id)
-                speaker.speak(this@GameActivity, turn.sag, pitch, rate)
+                speaker.speak(this@GameActivity, turn.say, pitch, rate)
                 refreshInventory()
                 autosave()
                 checkGoal()
             }.onFailure {
-                // Kein Offline-Dialog: die Figur ist „beschäftigt".
+                // No offline dialog: the character is "busy".
                 comment(getString(R.string.dialog_busy, npc.name))
                 closeDialog()
                 (it as? LlmClient.ApiException)?.message?.let { msg ->
@@ -661,17 +661,17 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     }
 
     private fun showDialogTurn(npc: Npc, turn: DialogApi.Turn) {
-        if (save.finished) return // Ende-Dialog übernimmt
-        binding.dialogOverlay.dialogSpeech.text = turn.sag
+        if (save.finished) return // the ending dialog takes over
+        binding.dialogOverlay.dialogSpeech.text = turn.say
         binding.dialogOverlay.dialogOptions.removeAllViews()
-        turn.optionen.forEach { option ->
+        turn.options.forEach { option ->
             val button = com.google.android.material.button.MaterialButton(
                 this, null,
                 com.google.android.material.R.attr.materialButtonOutlinedStyle,
             ).apply {
                 text = option
                 isAllCaps = false
-                // Auf dem dunklen Overlay wäre das Theme-Lila kaum lesbar.
+                // On the dark overlay the theme purple would be hard to read.
                 setTextColor(0xFFF5F1E6.toInt())
                 strokeColor = android.content.res.ColorStateList.valueOf(0x66F5F1E6)
                 rippleColor = android.content.res.ColorStateList.valueOf(0x33FFFFFF)
@@ -680,7 +680,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { topMargin = resources.getDimensionPixelSize(R.dimen.option_gap) }
                 setOnClickListener {
-                    Sfx.play(this@GameActivity, Sfx.TIPP)
+                    Sfx.play(this@GameActivity, Sfx.TAP)
                     requestDialogTurn(npc, option)
                 }
             }
@@ -712,15 +712,15 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             }
             setLoading(false, "")
             result.onSuccess { res ->
-                if (res.erfolg) {
+                if (res.success) {
                     Sfx.play(this@GameActivity, Sfx.CRAFT)
                     crafting.close()
                     comment(res.text)
                 }
                 crafting.reset()
-                // Fehlschlag: Urteil im Overlay zeigen — die Kommentarzeile
-                // läge hinter dem offenen Overlay und wäre unsichtbar.
-                if (!res.erfolg) crafting.showResult(res.text)
+                // Failure: show the verdict in the overlay – the comment bar
+                // would lie behind the open overlay and be invisible.
+                if (!res.success) crafting.showResult(res.text)
                 refreshInventory()
                 crafting.refreshInventory()
                 autosave()
@@ -731,9 +731,9 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         }
     }
 
-    // ---- Ziel & Ende ---------------------------------------------------------
+    // ---- Goal & ending -------------------------------------------------------
 
-    /** Prüft nach jeder Zustandsänderung, ob das geheime Ziel erreicht ist. */
+    /** Checks after every state change whether the secret goal is reached. */
     private fun checkGoal() {
         if (GoalChecker.isReached(save)) {
             GameEngine.apply(save, listOf(Effect.EndGame))
@@ -745,14 +745,14 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     private fun showEnding() {
         Sfx.play(this, Sfx.SUCCESS)
         val world = save.world
-        val ziel = world.story?.geheimesZiel?.umschreibung.orEmpty()
-        val minuten = (save.playtimeMs + (System.currentTimeMillis() - resumedAt)) / 60000
+        val goal = world.story?.secretGoal?.paraphrase.orEmpty()
+        val minutes = (save.playtimeMs + (System.currentTimeMillis() - resumedAt)) / 60000
         val message = getString(
             R.string.ending_message,
-            world.story?.titel.orEmpty(),
-            ziel,
-            world.orteCount(),
-            minuten,
+            world.story?.title.orEmpty(),
+            goal,
+            world.placeCount(),
+            minutes,
         )
         speaker.speak(this, getString(R.string.ending_title))
         AlertDialog.Builder(this)
@@ -764,7 +764,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             .show()
     }
 
-    // ---- Vollbild ------------------------------------------------------------
+    // ---- Fullscreen ----------------------------------------------------------
 
     private fun applyFullscreen(enabled: Boolean) {
         val controller = WindowInsetsControllerCompat(window, window.decorView)

@@ -32,28 +32,28 @@ import com.appsonar.thellmadventure.world.WorldState
 import org.json.JSONObject
 
 /**
- * Der Torwächter zwischen KI-Antwort und Weltzustand: prüft gegen das feste
- * Vokabular, klemmt alle Größen in den Rahmen, erzwingt die Rücktür zum
- * Herkunftsraum und stellt Begehbarkeit sicher. Unbekanntes wird verworfen,
- * Ungültiges auf Defaults gesetzt — die KI kann erschaffen, aber nichts
- * kaputt machen.
+ * The gatekeeper between AI response and world state: checks against the fixed
+ * vocabulary, clamps all sizes into the frame, enforces the back door to the
+ * room of origin and ensures walkability. Unknown content is discarded,
+ * invalid content set to defaults – the AI can create, but cannot break
+ * anything.
  *
- * Harte Fehler (fehlende Pflichtteile) werfen [ValidationException] BEVOR
- * der Weltzustand angefasst wird — der Aufrufer nutzt die Meldung für den
- * einen Wiederholungsversuch mit Fehler-Feedback.
+ * Hard errors (missing required parts) throw [ValidationException] BEFORE
+ * the world state is touched – the caller uses the message for the
+ * single retry with error feedback.
  */
 object ContentValidator {
 
     class ValidationException(message: String) : Exception(message)
 
-    // ---- Raum ----------------------------------------------------------------
+    // ---- Room ----------------------------------------------------------------
 
     /**
-     * Baut aus einer KI-Raumantwort einen manifestierten Raum inklusive
-     * enthaltener Gegenstände und Figuren und trägt alles in [world] ein.
-     * [origin] (Herkunftsraum + durchschrittene Tür) erzwingt die Rücktür.
-     * [outsideId]/[outsideLabel] erzwingen stattdessen eine Rücktür nach
-     * draußen (Südwand) — für Gebäude-Innenräume der Außenkarte.
+     * Builds a manifested room from an AI room response, including the
+     * items and figures it contains, and enters everything into [world].
+     * [origin] (room of origin + door passed through) enforces the back door.
+     * [outsideId]/[outsideLabel] instead enforce a back door to the
+     * outside (south wall) – for building interiors of the outdoor map.
      */
     fun buildRoom(
         json: JSONObject,
@@ -62,8 +62,8 @@ object ContentValidator {
         outsideId: String? = null,
         outsideLabel: String = "Nach draußen",
     ): Room {
-        val w = json.optInt("breite", Limits.MIN_RAUM_W).coerceIn(Limits.MIN_RAUM_W, Limits.MAX_RAUM_W)
-        val h = json.optInt("hoehe", Limits.MIN_RAUM_H).coerceIn(Limits.MIN_RAUM_H, Limits.MAX_RAUM_H)
+        val w = json.optInt("breite", Limits.MIN_ROOM_W).coerceIn(Limits.MIN_ROOM_W, Limits.MAX_ROOM_W)
+        val h = json.optInt("hoehe", Limits.MIN_ROOM_H).coerceIn(Limits.MIN_ROOM_H, Limits.MAX_ROOM_H)
         val room = Room(
             id = world.nextId("r"),
             name = json.optString("name").ifBlank { "Namenloser Raum" }.take(40),
@@ -72,11 +72,11 @@ object ContentValidator {
             palette = enumOrNull<Palette>(json.optString("palette")) ?: Palette.STAHL,
         )
 
-        // Türen: klemmen, deduplizieren, kappen
+        // Doors: clamp, deduplicate, cap
         json.optJSONArray("tueren")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val t = arr.optJSONObject(i) ?: continue
-                if (room.doors.size >= Limits.MAX_TUEREN) break
+                if (room.doors.size >= Limits.MAX_DOORS) break
                 val wall = enumOrNull<Wall>(t.optString("wand")) ?: continue
                 val maxPos = if (wall == Wall.N || wall == Wall.S) w - 1 else h - 1
                 val pos = t.optInt("pos", maxPos / 2).coerceIn(0, maxPos)
@@ -94,8 +94,8 @@ object ContentValidator {
             }
         }
 
-        // Rücktür erzwingen (nie verschlossen — keine Falle): zum Herkunfts-
-        // raum auf der Gegenwand, oder nach draußen auf der Südwand.
+        // Enforce the back door (never locked – no trap): to the room of
+        // origin on the opposite wall, or to the outside on the south wall.
         val back: Triple<Wall, String, String>? = when {
             origin != null -> Triple(opposite(origin.second.wall), origin.first.id, origin.first.name.take(24))
             outsideId != null -> Triple(Wall.S, outsideId, outsideLabel.take(24))
@@ -109,7 +109,7 @@ object ContentValidator {
                 existing.locked = false
                 existing.label = backLabel
             } else {
-                if (room.doors.size >= Limits.MAX_TUEREN) {
+                if (room.doors.size >= Limits.MAX_DOORS) {
                     room.doors.removeAt(room.doors.size - 1)
                 }
                 val maxPos = if (backWall == Wall.N || backWall == Wall.S) w - 1 else h - 1
@@ -124,7 +124,7 @@ object ContentValidator {
 
         val doorTiles = room.doors.map { it.tile(room.w, room.h) }.toSet()
 
-        // Requisiten: Vokabular-Filter, Kachel-Klemmen, Kollisionen verwerfen
+        // Props: vocabulary filter, tile clamping, discard collisions
         json.optJSONArray("requisiten")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val p = arr.optJSONObject(i) ?: continue
@@ -148,7 +148,7 @@ object ContentValidator {
                         if (key in PROP_STATES && z.optBoolean(key, false)) prop.states[key] = true
                     }
                 }
-                AntwortLeser.item(p.opt("enthaeltItem"), world)?.let { item ->
+                ResponseReader.item(p.opt("enthaeltItem"), world)?.let { item ->
                     item.holder = Item.holderProp(prop.id)
                     prop.itemId = item.id
                     world.addItem(item)
@@ -157,7 +157,7 @@ object ContentValidator {
             }
         }
 
-        // Figuren
+        // Figures
         json.optJSONArray("figuren")?.let { arr ->
             for (i in 0 until arr.length()) {
                 if (room.npcIds.size >= Limits.MAX_NPCS) break
@@ -165,11 +165,11 @@ object ContentValidator {
                 val name = f.optString("name").ifBlank { "Fremde" }.take(30)
                 var tx = f.optInt("tx", w / 2).coerceIn(0, w - 1)
                 var ty = f.optInt("ty", h / 2).coerceIn(0, h - 1)
-                // Nicht auf Türen oder blockierenden Requisiten stehen
+                // Do not stand on doors or blocking props
                 if (tx to ty in doorTiles || room.props.any { it.blocksTile && it.tx == tx && it.ty == ty }) {
-                    val frei = freeTile(room, doorTiles) ?: continue
-                    tx = frei.first
-                    ty = frei.second
+                    val free = freeTile(room, doorTiles) ?: continue
+                    tx = free.first
+                    ty = free.second
                 }
                 val npc = Npc(
                     id = world.nextId("n"),
@@ -178,8 +178,8 @@ object ContentValidator {
                     tx = tx,
                     ty = ty,
                     look = buildLook(f.optJSONObject("aussehen")),
-                    charakterkarte = f.optString("charakterkarte").take(400),
-                    rolle = f.optString("rolle").ifBlank { "Bewohner" }.take(40),
+                    characterCard = f.optString("charakterkarte").take(400),
+                    role = f.optString("rolle").ifBlank { "Bewohner" }.take(40),
                 )
                 world.addNpc(npc)
                 room.npcIds.add(npc.id)
@@ -191,9 +191,9 @@ object ContentValidator {
     }
 
     /**
-     * Alle Türkacheln müssen sich gegenseitig erreichen können — der Spieler
-     * darf sich nie einmauern. Notfalls werden blockierende Requisiten
-     * (von hinten beginnend) begehbar gemacht.
+     * All door tiles must be able to reach each other – the player must
+     * never wall themselves in. If necessary, blocking props are made
+     * walkable (starting from the back).
      */
     private fun ensureConnectivity(room: Room) {
         val doorTiles = room.doors.map { it.tile(room.w, room.h) }
@@ -225,13 +225,13 @@ object ContentValidator {
         Wall.O -> Wall.W
     }
 
-    // ---- Außenparzelle ---------------------------------------------------------
+    // ---- Outdoor parcel --------------------------------------------------------
 
     /**
-     * Baut aus einer KI-Parzellenantwort eine manifestierte Parzelle am
-     * Raster (gx,gy) und trägt sie samt Gebäuden/NPCs/Items in world/outdoor
-     * ein: Gelände klemmen, Nähte zu Nachbarn deterministisch reparieren
-     * (Spielbarkeit hängt nie an der KI) und Zusammenhang sicherstellen.
+     * Builds a manifested parcel at grid (gx,gy) from an AI parcel response
+     * and enters it together with buildings/NPCs/items into world/outdoor:
+     * clamp the terrain, repair seams to neighbors deterministically
+     * (playability never depends on the AI) and ensure connectivity.
      */
     fun buildParcel(json: JSONObject, world: WorldState, gx: Int, gy: Int): Parcel {
         val outdoor = world.outdoor
@@ -239,7 +239,7 @@ object ContentValidator {
         if (outdoor.parcelAt(gx, gy) != null) {
             throw ValidationException("Parzelle ($gx,$gy) existiert bereits")
         }
-        val g = Limits.PARZELLE
+        val g = Limits.PARCEL
         val parcel = Parcel(
             id = world.nextId("g"),
             gx = gx,
@@ -247,79 +247,79 @@ object ContentValidator {
             name = json.optString("name").ifBlank { "Unbenanntes Gebiet" }.take(40),
             palette = enumOrNull<Palette>(json.optString("palette")) ?: Palette.MOOS,
         )
-        // Früh eintragen: Nahtreparatur und Zusammenhangsprüfung fragen die
-        // Karte (outdoor.terrainAt/walkable) — dafür muss die Parzelle drin sein.
-        // Ab hier wirft nichts mehr; die Parzelle bleibt nie halb gebaut zurück.
+        // Register early: seam repair and the connectivity check query the
+        // map (outdoor.terrainAt/walkable) – for that the parcel must be in it.
+        // From here on nothing throws; the parcel is never left half built.
         outdoor.addParcel(parcel)
 
-        // 1. Gelände: Zeilen auffüllen/kürzen, unbekannte Zeichen werden Gras.
+        // 1. Terrain: pad/truncate rows, unknown symbols become grass.
         val rows = json.optJSONArray("gelaende")
         for (ly in 0 until g) {
             val row = rows?.optString(ly).orEmpty()
             for (lx in 0 until g) {
-                val terrain = Terrain.fromZeichen(row.getOrNull(lx)) ?: Terrain.GRAS
+                val terrain = Terrain.fromSymbol(row.getOrNull(lx)) ?: Terrain.GRAS
                 parcel.setTerrainLocal(lx, ly, terrain)
             }
         }
 
-        // 2. Nähte zu existierenden Nachbarn reparieren (Tore garantieren).
+        // 2. Repair seams to existing neighbors (guarantee gates).
         repairSeams(parcel, outdoor)
 
-        // 3. Mindestanteil begehbaren Geländes erzwingen.
+        // 3. Enforce the minimum share of walkable terrain.
         enforceWalkableShare(parcel)
 
-        // 4. Gebäude: Grundriss klemmen (1 Kachel Rand), Überlappungen verwerfen.
+        // 4. Buildings: clamp the footprint (1 tile margin), discard overlaps.
         val doorTiles = mutableSetOf<Pair<Int, Int>>()
         json.optJSONArray("gebaeude")?.let { arr ->
             for (i in 0 until arr.length()) {
-                if (parcel.buildingIds.size >= Limits.MAX_GEBAEUDE) break
+                if (parcel.buildingIds.size >= Limits.MAX_BUILDINGS) break
                 val b = arr.optJSONObject(i) ?: continue
                 val bw = b.optInt("breite", 2).coerceIn(2, 3)
                 val bh = b.optInt("tiefe", 2).coerceIn(2, 3)
-                // 1 Kachel Rand, unten 2 (Türkachel + Rand) — blockiert keine Tore.
+                // 1 tile margin, 2 at the bottom (door tile + margin) – blocks no gates.
                 val lx = b.optInt("tx", 2).coerceIn(1, g - bw - 1)
                 val ly = b.optInt("ty", 2).coerceIn(1, g - bh - 2)
-                val neu = Building(
+                val created = Building(
                     id = world.nextId("b"),
                     name = b.optString("name").ifBlank { "Gebäude" }.take(30),
                     tx = parcel.originTx() + lx,
                     ty = parcel.originTy() + ly,
                     w = bw,
                     h = bh,
-                    stil = enumOrNull<BuildingStyle>(b.optString("stil")) ?: BuildingStyle.HAUS,
+                    style = enumOrNull<BuildingStyle>(b.optString("stil")) ?: BuildingStyle.HAUS,
                     colorSlot = b.optInt("farbe", 6).coerceIn(0, SLOT_COLORS.size - 1),
                     locked = b.optBoolean("verschlossen", false),
                     lockHint = b.optString("hinweis").takeIf { it.isNotBlank() && it != "null" }?.take(120),
                 )
-                // Überlappung mit bereits gesetzten Gebäuden (inkl. Türkacheln)?
-                val belegt = outdoor.buildings.values.any { alt ->
-                    (neu.tx until neu.tx + neu.w).any { x ->
-                        (neu.ty until neu.ty + neu.h + 1).any { y -> alt.covers(x, y) || alt.doorTile() == x to y }
+                // Overlap with already placed buildings (incl. door tiles)?
+                val occupied = outdoor.buildings.values.any { old ->
+                    (created.tx until created.tx + created.w).any { x ->
+                        (created.ty until created.ty + created.h + 1).any { y -> old.covers(x, y) || old.doorTile() == x to y }
                     }
-                } || doorTiles.any { neu.covers(it.first, it.second) }
-                if (belegt) continue
-                // Eingangskachel freischneiden, falls das Gelände dort blockiert.
-                val dt = neu.doorTile()
-                if (outdoor.terrainAt(dt.first, dt.second)?.begehbar != true) {
+                } || doorTiles.any { created.covers(it.first, it.second) }
+                if (occupied) continue
+                // Clear the entrance tile if the terrain blocks there.
+                val dt = created.doorTile()
+                if (outdoor.terrainAt(dt.first, dt.second)?.walkable != true) {
                     parcel.setTerrainLocal(dt.first - parcel.originTx(), dt.second - parcel.originTy(), Terrain.GRAS)
                 }
-                outdoor.buildings[neu.id] = neu
-                parcel.buildingIds.add(neu.id)
+                outdoor.buildings[created.id] = created
+                parcel.buildingIds.add(created.id)
                 doorTiles.add(dt)
             }
         }
 
-        // 5. Requisiten: Vokabular-Filter, lokal→global, Kollisionen verwerfen.
+        // 5. Props: vocabulary filter, local→global, discard collisions.
         json.optJSONArray("requisiten")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val p = arr.optJSONObject(i) ?: continue
-                if (parcel.props.size >= Limits.MAX_PROPS_PARZELLE) break
+                if (parcel.props.size >= Limits.MAX_PROPS_PARCEL) break
                 val type = enumOrNull<PropType>(p.optString("typ")) ?: continue
                 val lx = p.optInt("tx", 1).coerceIn(0, g - 1)
                 val ly = p.optInt("ty", 1).coerceIn(0, g - 1)
                 val tx = parcel.originTx() + lx
                 val ty = parcel.originTy() + ly
-                if (parcel.terrainLocal(lx, ly).let { !it.begehbar }) continue
+                if (parcel.terrainLocal(lx, ly).let { !it.walkable }) continue
                 if (outdoor.buildings.values.any { it.covers(tx, ty) }) continue
                 if (tx to ty in doorTiles) continue
                 if (parcel.props.any { it.tx == tx && it.ty == ty }) continue
@@ -337,7 +337,7 @@ object ContentValidator {
                         if (key in PROP_STATES && z.optBoolean(key, false)) prop.states[key] = true
                     }
                 }
-                AntwortLeser.item(p.opt("enthaeltItem"), world)?.let { item ->
+                ResponseReader.item(p.opt("enthaeltItem"), world)?.let { item ->
                     item.holder = Item.holderProp(prop.id)
                     prop.itemId = item.id
                     world.addItem(item)
@@ -346,18 +346,18 @@ object ContentValidator {
             }
         }
 
-        // 6. Figuren: auf freie begehbare Kacheln, roomId = Parzellen-Id.
+        // 6. Figures: on free walkable tiles, roomId = parcel id.
         json.optJSONArray("figuren")?.let { arr ->
             for (i in 0 until arr.length()) {
-                if (parcel.npcIds.size >= Limits.MAX_NPCS_PARZELLE) break
+                if (parcel.npcIds.size >= Limits.MAX_NPCS_PARCEL) break
                 val f = arr.optJSONObject(i) ?: continue
                 val name = f.optString("name").ifBlank { "Fremde" }.take(30)
                 var tx = parcel.originTx() + f.optInt("tx", g / 2).coerceIn(0, g - 1)
                 var ty = parcel.originTy() + f.optInt("ty", g / 2).coerceIn(0, g - 1)
                 if (!tileFreeForNpc(parcel, outdoor, tx, ty, doorTiles)) {
-                    val frei = freeParcelTile(parcel, outdoor, doorTiles) ?: continue
-                    tx = frei.first
-                    ty = frei.second
+                    val free = freeParcelTile(parcel, outdoor, doorTiles) ?: continue
+                    tx = free.first
+                    ty = free.second
                 }
                 val npc = Npc(
                     id = world.nextId("n"),
@@ -366,8 +366,8 @@ object ContentValidator {
                     tx = tx,
                     ty = ty,
                     look = buildLook(f.optJSONObject("aussehen")),
-                    charakterkarte = f.optString("charakterkarte").take(400),
-                    rolle = f.optString("rolle").ifBlank { "Bewohner" }.take(40),
+                    characterCard = f.optString("charakterkarte").take(400),
+                    role = f.optString("rolle").ifBlank { "Bewohner" }.take(40),
                 )
                 world.addNpc(npc)
                 parcel.npcIds.add(npc.id)
@@ -379,72 +379,72 @@ object ContentValidator {
     }
 
     /**
-     * Nahtreparatur: Wo der Nachbar an der gemeinsamen Kante begehbar ist,
-     * garantiert ein Fenster von mindestens [GATE_BREITE] zusammenhängenden
-     * Kacheln den Durchgang — notfalls wird auf UNSERER Seite Gras geschnitten
-     * (bestehende Parzellen werden nie verändert; dort könnte der Spieler
-     * stehen). Ist das Nachbarufer komplett unbegehbar, bleibt die Naht zu.
+     * Seam repair: where the neighbor is walkable along the shared edge, a
+     * window of at least [GATE_WIDTH] contiguous tiles guarantees the
+     * passage – if necessary, grass is cut on OUR side (existing parcels
+     * are never changed; the player could be standing there). If the
+     * neighbor's side is completely unwalkable, the seam stays closed.
      */
     private fun repairSeams(parcel: Parcel, outdoor: OutdoorMap) {
-        val g = Limits.PARZELLE
-        // Richtung: (dgx, dgy) → Kantenzellen als (lokale Zelle, Nachbar-Zelle global)
-        val richtungen = listOf(
+        val g = Limits.PARCEL
+        // Direction: (dgx, dgy) → edge cells as (local cell, global neighbor cell)
+        val directions = listOf(
             Triple(-1, 0) { k: Int -> (0 to k) to (parcel.originTx() - 1 to parcel.originTy() + k) },
             Triple(1, 0) { k: Int -> (g - 1 to k) to (parcel.originTx() + g to parcel.originTy() + k) },
             Triple(0, -1) { k: Int -> (k to 0) to (parcel.originTx() + k to parcel.originTy() - 1) },
             Triple(0, 1) { k: Int -> (k to g - 1) to (parcel.originTx() + k to parcel.originTy() + g) },
         )
-        richtungen.forEach { (dgx, dgy, zelle) ->
+        directions.forEach { (dgx, dgy, cell) ->
             outdoor.parcelAt(parcel.gx + dgx, parcel.gy + dgy) ?: return@forEach
-            val nachbarBegehbar = BooleanArray(g) { k ->
-                val (_, nachbar) = zelle(k)
-                outdoor.terrainAt(nachbar.first, nachbar.second)?.begehbar == true &&
-                    outdoor.buildings.values.none { it.covers(nachbar.first, nachbar.second) }
+            val neighborWalkable = BooleanArray(g) { k ->
+                val (_, neighbor) = cell(k)
+                outdoor.terrainAt(neighbor.first, neighbor.second)?.walkable == true &&
+                    outdoor.buildings.values.none { it.covers(neighbor.first, neighbor.second) }
             }
-            val unsBegehbar = BooleanArray(g) { k ->
-                val (lokal, _) = zelle(k)
-                parcel.terrainLocal(lokal.first, lokal.second).begehbar
+            val ourWalkable = BooleanArray(g) { k ->
+                val (local, _) = cell(k)
+                parcel.terrainLocal(local.first, local.second).walkable
             }
-            // Gibt es schon ein gemeinsames Tor ausreichender Breite?
-            if (maxRun(BooleanArray(g) { nachbarBegehbar[it] && unsBegehbar[it] }) >= GATE_BREITE) return@forEach
-            // Bestes Fenster: GATE_BREITE zusammenhängend begehbare Nachbarzellen,
-            // möglichst mittig. Kein solches Fenster → Nachbarufer zu, Naht bleibt zu.
-            val fenster = (0..g - GATE_BREITE)
-                .filter { start -> (start until start + GATE_BREITE).all { nachbarBegehbar[it] } }
-                .minByOrNull { Math.abs(it + GATE_BREITE / 2 - g / 2) }
+            // Is there already a shared gate of sufficient width?
+            if (maxRun(BooleanArray(g) { neighborWalkable[it] && ourWalkable[it] }) >= GATE_WIDTH) return@forEach
+            // Best window: GATE_WIDTH contiguous walkable neighbor cells,
+            // as central as possible. No such window → neighbor side closed, seam stays closed.
+            val window = (0..g - GATE_WIDTH)
+                .filter { start -> (start until start + GATE_WIDTH).all { neighborWalkable[it] } }
+                .minByOrNull { Math.abs(it + GATE_WIDTH / 2 - g / 2) }
                 ?: return@forEach
-            for (k in fenster until fenster + GATE_BREITE) {
-                val (lokal, _) = zelle(k)
-                if (!parcel.terrainLocal(lokal.first, lokal.second).begehbar) {
-                    parcel.setTerrainLocal(lokal.first, lokal.second, Terrain.GRAS)
+            for (k in window until window + GATE_WIDTH) {
+                val (local, _) = cell(k)
+                if (!parcel.terrainLocal(local.first, local.second).walkable) {
+                    parcel.setTerrainLocal(local.first, local.second, Terrain.GRAS)
                 }
             }
         }
     }
 
-    private fun maxRun(werte: BooleanArray): Int {
+    private fun maxRun(values: BooleanArray): Int {
         var best = 0
-        var lauf = 0
-        werte.forEach { wert ->
-            lauf = if (wert) lauf + 1 else 0
-            if (lauf > best) best = lauf
+        var runLength = 0
+        values.forEach { value ->
+            runLength = if (value) runLength + 1 else 0
+            if (runLength > best) best = runLength
         }
         return best
     }
 
-    /** Wandelt unbegehbares Gelände (von hinten beginnend) in Gras, bis der Mindestanteil steht. */
+    /** Turns unwalkable terrain into grass (starting from the back) until the minimum share is met. */
     private fun enforceWalkableShare(parcel: Parcel) {
-        val g = Limits.PARZELLE
-        val gesamt = g * g
-        val minimum = (gesamt * Limits.MIN_BEGEHBAR_ANTEIL).toInt()
-        var begehbar = (0 until gesamt).count {
-            Terrain.fromZeichen(parcel.terrain[it])?.begehbar == true
+        val g = Limits.PARCEL
+        val total = g * g
+        val minimum = (total * Limits.MIN_WALKABLE_SHARE).toInt()
+        var walkable = (0 until total).count {
+            Terrain.fromSymbol(parcel.terrain[it])?.walkable == true
         }
-        var index = gesamt - 1
-        while (begehbar < minimum && index >= 0) {
-            if (Terrain.fromZeichen(parcel.terrain[index])?.begehbar != true) {
-                parcel.terrain[index] = Terrain.GRAS.zeichen
-                begehbar++
+        var index = total - 1
+        while (walkable < minimum && index >= 0) {
+            if (Terrain.fromSymbol(parcel.terrain[index])?.walkable != true) {
+                parcel.terrain[index] = Terrain.GRAS.symbol
+                walkable++
             }
             index--
         }
@@ -459,7 +459,7 @@ object ContentValidator {
     ): Boolean {
         val lx = tx - parcel.originTx()
         val ly = ty - parcel.originTy()
-        if (!parcel.terrainLocal(lx, ly).begehbar) return false
+        if (!parcel.terrainLocal(lx, ly).walkable) return false
         if (outdoor.buildings.values.any { it.covers(tx, ty) }) return false
         if (tx to ty in doorTiles) return false
         return parcel.props.none { it.blocksTile && it.tx == tx && it.ty == ty }
@@ -470,7 +470,7 @@ object ContentValidator {
         outdoor: OutdoorMap,
         doorTiles: Set<Pair<Int, Int>>,
     ): Pair<Int, Int>? {
-        val g = Limits.PARZELLE
+        val g = Limits.PARCEL
         for (ly in 1 until g - 1) {
             for (lx in 1 until g - 1) {
                 val tx = parcel.originTx() + lx
@@ -482,73 +482,73 @@ object ContentValidator {
     }
 
     /**
-     * Zusammenhang der Parzelle: Alle Anker (Naht-Tore + Gebäudetüren + das
-     * begehbare Parzellenzentrum) müssen sich erreichen können. Das Zentrum
-     * zählt mit, damit das Innere — dort landen Requisiten und notfalls das
-     * Zielobjekt — nie hinter einer Wasser-/Felswand isoliert bleibt. Zuerst
-     * wird notfalls Gelände auf Gras geschnitten (L-Pfad), danach werden —
-     * wie in Räumen — blockierende Requisiten begehbar gemacht.
+     * Parcel connectivity: all anchors (seam gates + building doors + the
+     * walkable parcel center) must be able to reach each other. The center
+     * counts too, so that the interior (where props and, if necessary, the
+     * goal object end up) is never isolated behind a water or rock wall.
+     * First, terrain is cut to grass if necessary (L-path), then, as in
+     * rooms, blocking props are made walkable.
      */
     private fun ensureParcelConnectivity(parcel: Parcel, outdoor: OutdoorMap) {
-        val anker = (ankerTiles(parcel, outdoor) + listOfNotNull(zentrumTile(parcel))).distinct()
-        if (anker.size < 2) return
-        val start = anker.first()
+        val anchors = (anchorTiles(parcel, outdoor) + listOfNotNull(centerTile(parcel))).distinct()
+        if (anchors.size < 2) return
+        val start = anchors.first()
 
-        // Phase 1: Gelände. Begehbarkeit ohne Requisiten (die werden degradiert).
+        // Phase 1: terrain. Walkability without props (those get degraded).
         fun terrainWalkable(tx: Int, ty: Int): Boolean {
             val terrain = outdoor.terrainAt(tx, ty) ?: return false
-            return terrain.begehbar && outdoor.buildings.values.none { it.covers(tx, ty) }
+            return terrain.walkable && outdoor.buildings.values.none { it.covers(tx, ty) }
         }
         val b = outdoor.bounds()
-        anker.drop(1).forEach { zielTile ->
-            if (Pathfinder.findPath(b[0], b[1], b[2], b[3], ::terrainWalkable, start, zielTile).isEmpty()) {
-                carvePath(parcel, outdoor, start, zielTile)
+        anchors.drop(1).forEach { goalTile ->
+            if (Pathfinder.findPath(b[0], b[1], b[2], b[3], ::terrainWalkable, start, goalTile).isEmpty()) {
+                carvePath(parcel, outdoor, start, goalTile)
             }
         }
 
-        // Phase 2: Blocker-Requisiten dieser Parzelle degradieren.
+        // Phase 2: degrade the blocking props of this parcel.
         while (true) {
-            val alleErreichbar = anker.drop(1).all { zielTile ->
-                zielTile == start ||
-                    Pathfinder.findPath(b[0], b[1], b[2], b[3], outdoor::walkable, start, zielTile).isNotEmpty()
+            val allReachable = anchors.drop(1).all { goalTile ->
+                goalTile == start ||
+                    Pathfinder.findPath(b[0], b[1], b[2], b[3], outdoor::walkable, start, goalTile).isNotEmpty()
             }
-            if (alleErreichbar) return
+            if (allReachable) return
             val blocker = parcel.props.lastOrNull { it.blocksTile } ?: return
             blocker.blocksTile = false
         }
     }
 
-    /** Naht-Tore (beidseitig begehbare Kantenkacheln) + Gebäudetüren der Parzelle. */
-    private fun ankerTiles(parcel: Parcel, outdoor: OutdoorMap): List<Pair<Int, Int>> {
-        val g = Limits.PARZELLE
-        val anker = mutableListOf<Pair<Int, Int>>()
-        parcel.buildingIds.mapNotNull { outdoor.buildings[it] }.forEach { anker.add(it.doorTile()) }
+    /** Seam gates (edge tiles walkable on both sides) + building doors of the parcel. */
+    private fun anchorTiles(parcel: Parcel, outdoor: OutdoorMap): List<Pair<Int, Int>> {
+        val g = Limits.PARCEL
+        val anchors = mutableListOf<Pair<Int, Int>>()
+        parcel.buildingIds.mapNotNull { outdoor.buildings[it] }.forEach { anchors.add(it.doorTile()) }
         for (ly in 0 until g) {
             for (lx in 0 until g) {
                 if (lx != 0 && lx != g - 1 && ly != 0 && ly != g - 1) continue
                 val tx = parcel.originTx() + lx
                 val ty = parcel.originTy() + ly
-                if (!parcel.terrainLocal(lx, ly).begehbar) continue
-                val nachbarn = listOf(tx - 1 to ty, tx + 1 to ty, tx to ty - 1, tx to ty + 1)
-                val tor = nachbarn.any { (nx, ny) ->
+                if (!parcel.terrainLocal(lx, ly).walkable) continue
+                val neighbors = listOf(tx - 1 to ty, tx + 1 to ty, tx to ty - 1, tx to ty + 1)
+                val gate = neighbors.any { (nx, ny) ->
                     outdoor.parcelForTile(nx, ny) != null &&
                         outdoor.parcelForTile(nx, ny) !== parcel &&
-                        outdoor.terrainAt(nx, ny)?.begehbar == true
+                        outdoor.terrainAt(nx, ny)?.walkable == true
                 }
-                if (tor) anker.add(tx to ty)
+                if (gate) anchors.add(tx to ty)
             }
         }
-        return anker
+        return anchors
     }
 
-    /** Die begehbare Kachel, die der Parzellenmitte am nächsten liegt (global). */
-    private fun zentrumTile(parcel: Parcel): Pair<Int, Int>? {
-        val g = Limits.PARZELLE
+    /** The walkable tile closest to the parcel center (global). */
+    private fun centerTile(parcel: Parcel): Pair<Int, Int>? {
+        val g = Limits.PARCEL
         var best: Pair<Int, Int>? = null
         var bestDist = Int.MAX_VALUE
         for (ly in 0 until g) {
             for (lx in 0 until g) {
-                if (!parcel.terrainLocal(lx, ly).begehbar) continue
+                if (!parcel.terrainLocal(lx, ly).walkable) continue
                 val dist = Math.abs(lx - g / 2) + Math.abs(ly - g / 2)
                 if (dist < bestDist) {
                     bestDist = dist
@@ -559,53 +559,53 @@ object ContentValidator {
         return best
     }
 
-    /** Schneidet einen L-Pfad aus Gras durch DIESE Parzelle (x zuerst, dann y). */
-    private fun carvePath(parcel: Parcel, outdoor: OutdoorMap, von: Pair<Int, Int>, nach: Pair<Int, Int>) {
+    /** Cuts an L-path of grass through THIS parcel (x first, then y). */
+    private fun carvePath(parcel: Parcel, outdoor: OutdoorMap, from: Pair<Int, Int>, dest: Pair<Int, Int>) {
         fun carve(tx: Int, ty: Int) {
             val lx = tx - parcel.originTx()
             val ly = ty - parcel.originTy()
-            if (lx !in 0 until Limits.PARZELLE || ly !in 0 until Limits.PARZELLE) return
+            if (lx !in 0 until Limits.PARCEL || ly !in 0 until Limits.PARCEL) return
             if (outdoor.buildings.values.any { it.covers(tx, ty) }) return
-            if (!parcel.terrainLocal(lx, ly).begehbar) parcel.setTerrainLocal(lx, ly, Terrain.GRAS)
+            if (!parcel.terrainLocal(lx, ly).walkable) parcel.setTerrainLocal(lx, ly, Terrain.GRAS)
         }
-        var x = von.first
-        var y = von.second
-        while (x != nach.first) {
-            x += if (nach.first > x) 1 else -1
+        var x = from.first
+        var y = from.second
+        while (x != dest.first) {
+            x += if (dest.first > x) 1 else -1
             carve(x, y)
         }
-        while (y != nach.second) {
-            y += if (nach.second > y) 1 else -1
+        while (y != dest.second) {
+            y += if (dest.second > y) 1 else -1
             carve(x, y)
         }
     }
 
-    /** Mindestbreite eines Naht-Tors in Kacheln. */
-    private const val GATE_BREITE = 3
+    /** Minimum width of a seam gate in tiles. */
+    private const val GATE_WIDTH = 3
 
-    // ---- Gegenstände, Aussehen, Melodien --------------------------------------
+    // ---- Items, looks, melodies -----------------------------------------------
 
-    /** Baut einen Gegenstand (ohne Holder-Zuweisung). Null bei fehlendem Namen. */
+    /** Builds an item (without holder assignment). Null if the name is missing. */
     fun buildItem(json: JSONObject, world: WorldState): Item? {
         val name = json.optString("name").takeIf { it.isNotBlank() } ?: return null
         return Item(
             id = world.nextId("i"),
             name = name.take(40),
-            beschreibung = json.optString("beschreibung").take(160),
+            description = json.optString("beschreibung").take(160),
             icon = buildIcon(json.optJSONObject("icon"), name),
         )
     }
 
     fun buildIcon(json: JSONObject?, fallbackName: String): IconSpec {
         if (json == null) return IconSpec.derived(fallbackName)
-        val motiv = enumOrNull<IconArchetype>(json.optString("motiv"))
+        val motif = enumOrNull<IconArchetype>(json.optString("motiv"))
             ?: return IconSpec.derived(fallbackName)
         return IconSpec(
             colorIdx = json.optInt("farbe", 0).coerceIn(0, SLOT_COLORS.size - 1),
-            motiv = motiv,
+            motif = motif,
             material = enumOrNull<IconMaterial>(json.optString("material")) ?: IconMaterial.EISEN,
-            leuchtet = json.optBoolean("leuchtet", false),
-            abgenutzt = json.optBoolean("abgenutzt", false),
+            glows = json.optBoolean("leuchtet", false),
+            worn = json.optBoolean("abgenutzt", false),
         )
     }
 
@@ -619,7 +619,7 @@ object ContentValidator {
         )
     }
 
-    /** Klemmt eine KI-Melodie in den Rahmen; null bei unbrauchbarer Struktur. */
+    /** Clamps an AI melody into the frame; null if the structure is unusable. */
     fun buildMelody(json: JSONObject?, world: WorldState): MelodySpec? {
         if (json == null) return null
         val chords = mutableListOf<Chord>()
@@ -639,7 +639,7 @@ object ContentValidator {
                 if (melody.size >= 64) break
                 val note = Note.fromJson(arr.optJSONArray(i)) ?: continue
                 val midi = if (note.midi == 0) 0 else note.midi.coerceIn(48, 84)
-                melody.add(Note(midi, note.dauer))
+                melody.add(Note(midi, note.duration))
             }
         }
         return MelodySpec(

@@ -8,7 +8,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Raumname oben links -->
+    <!-- Room name at the top left -->
     <TextView
         android:id="@+id/roomLabel"
         android:layout_width="wrap_content"
@@ -20,7 +20,7 @@
         android:textColor="#FFF5F1E6"
         android:textAppearance="?attr/textAppearanceCaption" />
 
-    <!-- Menü-Button oben rechts (In-Game-Menü, getrennt vom App-Menü) -->
+    <!-- Menu button at the top right (in-game menu, separate from the app menu) -->
     <com.google.android.material.button.MaterialButton
         android:id="@+id/buttonMenu"
         style="@style/Widget.MaterialComponents.Button.TextButton"
@@ -33,7 +33,7 @@
         android:textColor="#FFF5F1E6"
         android:background="#66000000" />
 
-    <!-- „Zentrieren"-Chip: erscheint nur im Kamera-Schwenkmodus -->
+    <!-- „Zentrieren" chip: appears only in camera pan mode -->
     <com.google.android.material.button.MaterialButton
         android:id="@+id/buttonRecenter"
         style="@style/Widget.MaterialComponents.Button.TextButton"
@@ -47,7 +47,7 @@
         android:background="#66000000"
         android:visibility="gone" />
 
-    <!-- Kommentar-/Beschreibungszeile -->
+    <!-- Comment/description line -->
     <TextView
         android:id="@+id/commentBar"
         android:layout_width="match_parent"
@@ -60,7 +60,7 @@
         android:textAppearance="?attr/textAppearanceBody2"
         android:visibility="gone" />
 
-    <!-- Ausklappbares Inventar-Panel (scrollbar, mit Namen) -->
+    <!-- Expandable inventory panel (scrollable, with names) -->
     <LinearLayout
         android:id="@+id/inventoryPanel"
         android:layout_width="match_parent"
@@ -90,7 +90,7 @@
 
     </LinearLayout>
 
-    <!-- Minimierte Inventarleiste unten mit Aufklapp-Griff -->
+    <!-- Minimised inventory bar at the bottom with an expand handle -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"

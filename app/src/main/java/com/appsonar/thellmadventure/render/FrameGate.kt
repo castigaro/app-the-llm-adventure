@@ -4,42 +4,42 @@ import com.appsonar.thellmadventure.world.Prop
 import com.appsonar.thellmadventure.world.PropType
 
 /**
- * Entscheidet, wie die IsoView nach einem Frame weitertickt — bewusst als
- * reine Funktionen ohne Android-Abhängigkeit, damit die Logik als schneller
- * JVM-Test prüfbar bleibt. Vor dieser Schleife lief die View permanent mit
- * vsync, auch wenn nichts in Bewegung war.
+ * Decides how the IsoView keeps ticking after a frame – deliberately as
+ * pure functions without Android dependencies, so that the logic stays testable
+ * as a fast JVM test. Before this loop the view ran permanently at
+ * vsync, even when nothing was moving.
  */
 object FrameGate {
 
-    enum class Modus {
-        /** Volle Bildrate: Spieler läuft, Kamera zieht nach oder Geste aktiv. */
+    enum class Mode {
+        /** Full frame rate: player walking, camera following or gesture active. */
         VSYNC,
 
-        /** Gemächlicher Takt (~10 fps) für Atmen, Feuer, Wasser und Nebel. */
+        /** Leisurely pace (~10 fps) for breathing, fire, water and fog. */
         AMBIENT,
 
-        /** Stillstand: kein Selbst-Invalidieren, nächster Frame kommt von außen. */
+        /** Standstill: no self-invalidation, the next frame comes from outside. */
         IDLE,
     }
 
-    fun modus(bewegung: Boolean, kameraRuht: Boolean, ambientSichtbar: Boolean): Modus = when {
-        bewegung || !kameraRuht -> Modus.VSYNC
-        ambientSichtbar -> Modus.AMBIENT
-        else -> Modus.IDLE
+    fun mode(motion: Boolean, cameraIdle: Boolean, ambientVisible: Boolean): Mode = when {
+        motion || !cameraIdle -> Mode.VSYNC
+        ambientVisible -> Mode.AMBIENT
+        else -> Mode.IDLE
     }
 
     /**
-     * true, wenn der PropPainter diese Requisite zeitgetrieben animiert
-     * (Glut, Flamme, Blinken, Pendeln) oder ein Gegenstands-Funkeln zeigt —
-     * nur solche Requisiten halten den Ambient-Takt wach.
+     * true if the PropPainter animates this prop over time
+     * (embers, flame, blinking, swinging) or shows an item sparkle –
+     * only such props keep the ambient pace awake.
      */
-    fun propAnimiert(prop: Prop): Boolean {
-        if (prop.itemId != null) return true // Funkeln
+    fun propAnimated(prop: Prop): Boolean {
+        if (prop.itemId != null) return true // sparkle
         return when (prop.type) {
             PropType.OFEN, PropType.KAMIN, PropType.TERMINAL, PropType.KONSOLE ->
                 prop.states["an"] == true
-            PropType.LAMPE -> prop.states["an"] != false // leuchtet standardmäßig
-            // Pulsiert, pendelt, brodelt oder wiegt sich immer
+            PropType.LAMPE -> prop.states["an"] != false // glows by default
+            // Always pulses, swings, bubbles or sways
             PropType.KRISTALL, PropType.ALTAR, PropType.UHR, PropType.KESSEL,
             PropType.BRUNNEN, PropType.PFLANZE -> true
             else -> false

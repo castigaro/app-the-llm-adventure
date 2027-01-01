@@ -1,6 +1,6 @@
 package com.appsonar.thellmadventure.api
 
-import com.appsonar.thellmadventure.gen.AntwortLeser
+import com.appsonar.thellmadventure.gen.ResponseReader
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -12,21 +12,21 @@ import org.robolectric.RobolectricTestRunner
 class SchemasTest {
 
     @Test
-    fun `Vorlage zeigt Felder Verschachtelung und Auswahlwerte`() {
+    fun `template shows fields, nesting and choice values`() {
         assertEquals(
             """{"ergebnis": "neu|unmoeglich", "text": "…", "item": {"name": "…", "beschreibung": "…", """ +
                 """"icon": {"motiv": "…", "material": "…", "farbe": 0, "leuchtet": false, "abgenutzt": false}} oder null}""",
-            Schemas.vorlage(Schemas.craft()),
+            Schemas.template(Schemas.craft()),
         )
     }
 
     @Test
-    fun `Story-Vorlage nennt jedes Pflichtfeld`() {
-        val schema = Schemas.storySynthese()
-        val vorlage = Schemas.vorlage(schema)
-        val pflicht = schema.getJSONArray("required")
-        for (i in 0 until pflicht.length()) assertTrue("\"${pflicht.getString(i)}\": " in vorlage)
-        assertTrue(vorlage, "\"zielItem\": {\"name\"" in vorlage && "\"gelaende\": [\"…\", …]" in vorlage)
-        assertEquals("nichts", AntwortLeser.felder(JSONObject()))
+    fun `story template names every required field`() {
+        val schema = Schemas.storySynthesis()
+        val template = Schemas.template(schema)
+        val required = schema.getJSONArray("required")
+        for (i in 0 until required.length()) assertTrue("\"${required.getString(i)}\": " in template)
+        assertTrue(template, "\"zielItem\": {\"name\"" in template && "\"gelaende\": [\"…\", …]" in template)
+        assertEquals("nichts", ResponseReader.fields(JSONObject()))
     }
 }

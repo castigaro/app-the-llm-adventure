@@ -3,7 +3,7 @@ package com.appsonar.thellmadventure.api
 import android.content.Context
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.StateDigest
-import com.appsonar.thellmadventure.gen.AntwortLeser
+import com.appsonar.thellmadventure.gen.ResponseReader
 import com.appsonar.thellmadventure.gen.ContentValidator
 import com.appsonar.thellmadventure.world.Building
 import com.appsonar.thellmadventure.world.Door
@@ -17,15 +17,15 @@ import com.appsonar.thellmadventure.world.WorldState
 import org.json.JSONObject
 
 /**
- * Raum-Generierung beim Durchschreiten einer unentdeckten Tür: EIN Aufruf
- * erfindet den Raum dahinter, passend zu Story und bisheriger Welt (Digest).
- * Der Raum manifestiert sich dauerhaft; die Tür wird verdrahtet und die
- * Rücktür erzwungen. Das geheime Zielobjekt wird auf Wunsch der KI (oder
- * spätestens kurz vor dem Raumlimit) hier versteckt.
+ * Room generation on passing through an undiscovered door: ONE call invents
+ * the room behind it, matching the story and the world so far (digest).
+ * The room manifests permanently; the door is wired and the back door is
+ * enforced. The secret goal item is hidden here if the AI wants it (or at
+ * the latest shortly before the room limit).
  */
 object RoomGenApi {
 
-    /** Ergebnis: der neue Raum (bereits manifestiert und verdrahtet). */
+    /** Result: the new room (already manifested and wired). */
     fun generate(context: Context, save: GameSave, originRoom: Room, door: Door): Room {
         val user = buildString {
             appendLine(
@@ -43,15 +43,15 @@ object RoomGenApi {
     }
 
     /**
-     * Innenraum eines Gebäudes der Außenkarte: Die Rücktür nach draußen wird
-     * auf der Südwand erzwungen (Ziel `welt:<gebaeudeId>`); tiefere Türen
-     * führen wie gewohnt in weitere, frisch generierte Räume.
+     * Interior of a building on the outdoor map: the back door to the outside
+     * is enforced on the south wall (target `welt:<buildingId>`); deeper doors
+     * lead as usual into further, freshly generated rooms.
      */
     fun generateInterior(context: Context, save: GameSave, building: Building): Room {
         val user = buildString {
             appendLine(
                 "Der Spieler betritt das Gebäude „${building.name}“ " +
-                    "(${building.stil.name.lowercase()}, ${building.w}×${building.h} Grundriss) von draußen."
+                    "(${building.style.name.lowercase()}, ${building.w}×${building.h} Grundriss) von draußen."
             )
             appendLine(
                 "Erfinde den Innenraum (raum), passend zum Äußeren. Die Tür nach draußen liegt an der " +
@@ -66,7 +66,7 @@ object RoomGenApi {
         }
     }
 
-    /** Gemeinsamer Ablauf: Prompt bauen, ein Versuch, ein Retry mit Feedback. */
+    /** Shared flow: build the prompt, one attempt, one retry with feedback. */
     private fun request(
         context: Context,
         save: GameSave,
@@ -74,9 +74,9 @@ object RoomGenApi {
         buildFrom: (JSONObject, Item?, Boolean) -> Room,
     ): Room {
         val world = save.world
-        val goalItem = world.story?.geheimesZiel?.zielId?.let { world.items[it] }
+        val goalItem = world.story?.secretGoal?.goalId?.let { world.items[it] }
         val goalUnplaced = goalItem?.holder == StorySynthApi.HOLDER_HIDDEN
-        val forcePlace = goalUnplaced && world.orteCount() >= Limits.MAX_ORTE - 2
+        val forcePlace = goalUnplaced && world.placeCount() >= Limits.MAX_PLACES - 2
 
         val system = buildString {
             appendLine(
@@ -85,29 +85,29 @@ object RoomGenApi {
                     "passend zur Story, im Ton der Welt, mit Verweisen auf Bestehendes wo sinnvoll. " +
                     "Antworte NUR mit einem JSON-Objekt nach dem vereinbarten Schema."
             )
-            appendLine(Frame.katalogText())
+            appendLine(Frame.catalogText())
             appendLine()
             appendLine(StateDigest.build(save))
         }
         val user = buildString {
             append(userIntro)
             appendLine("fakt: EIN knapper Satz, was dieser Raum zur Geschichte beiträgt.")
-            if (goalUnplaced && world.orteCount() + 1 >= Limits.ZIEL_MIN_ORTE) {
+            if (goalUnplaced && world.placeCount() + 1 >= Limits.GOAL_MIN_PLACES) {
                 appendLine(
                     "Das geheime Zielobjekt ${goalItem!!.id} (${goalItem.name}) ist noch nicht versteckt. " +
                         if (forcePlace) "Verstecke es JETZT hier: setze zielHier auf true."
                         else "Setze zielHier auf true, wenn es hier gut versteckt wäre (nicht zu früh)."
                 )
             } else {
-                // Auch solange die Welt zu klein ist: Das Ziel bleibt verborgen,
-                // damit das Abenteuer nicht nach zwei Orten endet.
+                // Also while the world is too small: the goal stays hidden,
+                // so that the adventure does not end after two places.
                 appendLine("zielHier: immer false.")
             }
             append("musikNeu: optional eine kurze, sanfte Melodie für diesen Raum (oder null).")
         }
 
         val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, user))
-        val raw = LlmClient.chat(context, system, turns, maxTokens = 4096, schema = Schemas.raumGenerierung())
+        val raw = LlmClient.chat(context, system, turns, maxTokens = 4096, schema = Schemas.roomGeneration())
         return try {
             buildFrom(LlmClient.extractJson(raw), goalItem, forcePlace)
         } catch (e: Exception) {
@@ -118,7 +118,7 @@ object RoomGenApi {
                     LlmClient.Turn.ROLE_USER,
                     "Deine Antwort war ungültig (${e.message}). Antworte erneut, exakt nach Schema, nur JSON.",
                 )
-            val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 4096, schema = Schemas.raumGenerierung())
+            val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 4096, schema = Schemas.roomGeneration())
             buildFrom(LlmClient.extractJson(raw2), goalItem, forcePlace)
         }
     }
@@ -132,30 +132,30 @@ object RoomGenApi {
         forcePlace: Boolean,
     ): Room {
         val world = save.world
-        // Ohne erzwungenes Schema steht der Raum manchmal direkt oben.
-        val raumJson = AntwortLeser.feld(json, "raum") as? JSONObject
-            ?: json.takeIf { AntwortLeser.feld(it, "tueren", "requisiten") != null }
-            ?: throw ContentValidator.ValidationException("Feld 'raum' fehlt, erhalten: ${AntwortLeser.felder(json)}")
+        // Without an enforced schema the room sometimes sits directly at the top level.
+        val roomJson = ResponseReader.field(json, "raum") as? JSONObject
+            ?: json.takeIf { ResponseReader.field(it, "tueren", "requisiten") != null }
+            ?: throw ContentValidator.ValidationException("Feld 'raum' fehlt, erhalten: ${ResponseReader.fields(json)}")
 
         val room = ContentValidator.buildRoom(
-            raumJson, world,
+            roomJson, world,
             origin = origin,
-            outsideId = outside?.let { "$WELT_PREFIX${it.id}" },
+            outsideId = outside?.let { "$WORLD_PREFIX${it.id}" },
         )
         world.addRoom(room)
 
-        // Zielobjekt verstecken, wenn gewünscht oder erzwungen. Harter Guard
-        // gegen ein zu frühes Spielende: Vor ZIEL_MIN_ORTE Orten wird ein
-        // zielHier der KI ignoriert (die Prompt-Bitte allein reicht nicht).
-        val zielHierErlaubt =
-            json.optBoolean("zielHier", false) && world.orteCount() >= Limits.ZIEL_MIN_ORTE
+        // Hide the goal item if wanted or forced. Hard guard against a
+        // premature game end: before GOAL_MIN_PLACES places, a zielHier from the
+        // AI is ignored (the request in the prompt alone is not enough).
+        val goalHereAllowed =
+            json.optBoolean("zielHier", false) && world.placeCount() >= Limits.GOAL_MIN_PLACES
         if (goalItem != null && goalItem.holder == StorySynthApi.HOLDER_HIDDEN &&
-            (zielHierErlaubt || forcePlace)
+            (goalHereAllowed || forcePlace)
         ) {
             placeGoalItem(world, room, goalItem)
         }
 
-        // Melodie (Wiedergabe ab Phase 5; Daten manifestieren jetzt schon)
+        // Melody (playback from phase 5 on; the data manifests already now)
         json.optJSONObject("musikNeu")?.let { melJson ->
             ContentValidator.buildMelody(melJson, world)?.let { spec ->
                 world.melodies[spec.id] = spec
@@ -167,7 +167,7 @@ object RoomGenApi {
         return room
     }
 
-    /** Versteckt das Zielobjekt in einer Behälter-Requisite des neuen Raums. */
+    /** Hides the goal item in a container prop of the new room. */
     private fun placeGoalItem(world: WorldState, room: Room, goalItem: Item) {
         val container = room.props.firstOrNull { it.itemId == null && it.type in CONTAINER_TYPES }
             ?: room.props.firstOrNull { it.itemId == null }
@@ -200,8 +200,8 @@ object RoomGenApi {
         return prop
     }
 
-    /** Präfix eines Tür-Ziels, das nach draußen führt: `welt:<gebaeudeId>`. */
-    const val WELT_PREFIX = "welt:"
+    /** Prefix of a door target that leads outside: `welt:<buildingId>`. */
+    const val WORLD_PREFIX = "welt:"
 
     internal val CONTAINER_TYPES = setOf(
         PropType.KISTE, PropType.TRUHE, PropType.FASS, PropType.REGAL,

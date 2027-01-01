@@ -53,13 +53,13 @@ class MutationApiTest {
         put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
     }.toString())
 
-    private fun antwort(erfolg: Boolean, vararg effekte: String): String = JSONObject().apply {
+    private fun response(success: Boolean, vararg effects: String): String = JSONObject().apply {
         put("text", "Es knirscht.")
-        put("erfolg", erfolg)
-        put("effekte", JSONArray().apply { effekte.forEach { put(it) } })
+        put("erfolg", success)
+        put("effekte", JSONArray().apply { effects.forEach { put(it) } })
     }.toString()
 
-    /** Raum mit einer einzelnen Kiste, ohne Gegenstände oder verschlossene Türen. */
+    /** Room with a single chest, without items or locked doors. */
     private fun saveWithProp(): Triple<GameSave, Room, Prop> {
         val world = WorldState()
         val room = Room(world.nextId("r"), "Halle", 6, 4)
@@ -70,48 +70,48 @@ class MutationApiTest {
     }
 
     @Test
-    fun `nicht gewhitelistete Effekte werden verworfen`() {
+    fun `non-whitelisted effects are discarded`() {
         val (save, room, prop) = saveWithProp()
-        server.enqueue(anthropic(antwort(
+        server.enqueue(anthropic(response(
             true,
-            "zustand:${prop.id}.offen=an",   // erlaubt (Zustand DIESER Requisite)
-            "gib:i99",                        // nicht erlaubt → verwerfen
-            "oeffne:${room.id}.N.2",          // keine verschlossene Tür → verwerfen
-            "fakt:Die Kiste steht offen.",    // fakt: ist immer erlaubt
+            "zustand:${prop.id}.offen=an",   // allowed (state of THIS prop)
+            "gib:i99",                        // not allowed → discard
+            "oeffne:${room.id}.N.2",          // no locked door → discard
+            "fakt:Die Kiste steht offen.",    // fakt: is always allowed
         )))
 
         val res = MutationApi.interact(context, save, room.id, prop, withItem = null)
 
-        assertTrue(res.erfolg)
-        assertEquals(2, res.effekte.size)
-        assertTrue(res.effekte.any { it is Effect.SetPropState })
-        assertTrue(res.effekte.any { it is Effect.AddFact })
+        assertTrue(res.success)
+        assertEquals(2, res.effects.size)
+        assertTrue(res.effects.any { it is Effect.SetPropState })
+        assertTrue(res.effects.any { it is Effect.AddFact })
     }
 
     @Test
-    fun `erfolgreiche Interaktion wird gecacht und laeuft danach ohne API`() {
+    fun `successful interaction is cached and then runs without the API`() {
         val (save, room, prop) = saveWithProp()
-        server.enqueue(anthropic(antwort(true, "zustand:${prop.id}.offen=an")))
+        server.enqueue(anthropic(response(true, "zustand:${prop.id}.offen=an")))
 
         val first = MutationApi.interact(context, save, room.id, prop, withItem = null)
-        assertFalse(first.gecacht)
+        assertFalse(first.cached)
         assertEquals(1, server.requestCount)
 
         val second = MutationApi.interact(context, save, room.id, prop, withItem = null)
-        assertTrue(second.gecacht)
-        assertTrue(second.erfolg)
-        assertTrue(second.effekte.isEmpty()) // manifestierte Effekte nicht erneut anwenden
+        assertTrue(second.cached)
+        assertTrue(second.success)
+        assertTrue(second.effects.isEmpty()) // do not apply manifested effects again
         assertEquals(1, server.requestCount)
     }
 
     @Test
-    fun `Misserfolg wird nicht gecacht und erneut beurteilt`() {
+    fun `failure is not cached and is judged again`() {
         val (save, room, prop) = saveWithProp()
-        server.enqueue(anthropic(antwort(false)))
-        server.enqueue(anthropic(antwort(false)))
+        server.enqueue(anthropic(response(false)))
+        server.enqueue(anthropic(response(false)))
 
         val first = MutationApi.interact(context, save, room.id, prop, withItem = null)
-        assertFalse(first.erfolg)
+        assertFalse(first.success)
         assertTrue(save.world.mutationCache.isEmpty())
 
         MutationApi.interact(context, save, room.id, prop, withItem = null)
@@ -119,9 +119,9 @@ class MutationApiTest {
     }
 
     @Test
-    fun `API-Fehler wird nicht gecacht`() {
+    fun `API error is not cached`() {
         val (save, room, prop) = saveWithProp()
-        // 404 = nicht-transient, wird also nicht automatisch wiederholt.
+        // 404 = non-transient, so it is not retried automatically.
         server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":{"message":"kaputt"}}"""))
 
         val result = runCatching { MutationApi.interact(context, save, room.id, prop, withItem = null) }
@@ -129,11 +129,11 @@ class MutationApiTest {
         assertTrue(result.isFailure)
         assertTrue(save.world.mutationCache.isEmpty())
 
-        // Nach dem Fehler wird die Interaktion regulär erneut beurteilt
-        server.enqueue(anthropic(antwort(true)))
+        // After the error the interaction is judged again as usual
+        server.enqueue(anthropic(response(true)))
         val retry = MutationApi.interact(context, save, room.id, prop, withItem = null)
-        assertFalse(retry.gecacht)
-        assertTrue(retry.erfolg)
+        assertFalse(retry.cached)
+        assertTrue(retry.success)
         assertEquals(2, server.requestCount)
     }
 }

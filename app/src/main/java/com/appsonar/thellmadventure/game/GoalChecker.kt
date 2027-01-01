@@ -5,27 +5,27 @@ import com.appsonar.thellmadventure.world.GoalType
 import com.appsonar.thellmadventure.world.Item
 
 /**
- * Prüft nach jeder Zustandsänderung, ob das geheime Ziel erreicht ist —
- * maschinell und deterministisch, ganz ohne KI-Urteil. Wird von der
- * Activity nach jedem [GameEngine.apply] aufgerufen.
+ * Checks after every state change whether the secret goal is reached –
+ * mechanically and deterministically, without any AI judgement. Called by
+ * the activity after every [GameEngine.apply].
  */
 object GoalChecker {
 
-    /** true, wenn das geheime Ziel jetzt erfüllt ist (und das Spiel noch läuft). */
+    /** true if the secret goal is fulfilled now (and the game is still running). */
     fun isReached(save: GameSave): Boolean {
         if (save.finished) return false
-        val goal = save.world.story?.geheimesZiel ?: return false
-        return when (goal.typ) {
+        val goal = save.world.story?.secretGoal ?: return false
+        return when (goal.type) {
             GoalType.BESITZE_ITEM ->
-                save.world.items[goal.zielId]?.holder == Item.HOLDER_INVENTORY
+                save.world.items[goal.goalId]?.holder == Item.HOLDER_INVENTORY
             GoalType.ERREICHE_RAUM ->
-                save.roomId == goal.zielId ||
-                    (save.roomId == GameSave.ORT_DRAUSSEN &&
-                        save.world.outdoor?.parcelForTile(save.ptx, save.pty)?.id == goal.zielId)
+                save.roomId == goal.goalId ||
+                    (save.roomId == GameSave.PLACE_OUTDOORS &&
+                        save.world.outdoor?.parcelForTile(save.ptx, save.pty)?.id == goal.goalId)
             GoalType.ZUSTAND_GESETZT -> {
-                val key = goal.zustandKey ?: return false
+                val key = goal.stateKey ?: return false
                 save.world.allProps()
-                    .firstOrNull { it.id == goal.zielId }
+                    .firstOrNull { it.id == goal.goalId }
                     ?.states?.get(key) == true
             }
         }
