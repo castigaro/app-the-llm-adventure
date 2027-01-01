@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+  # Pull Requests werden gebaut und getestet, aber nicht veröffentlicht.
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -77,6 +79,8 @@ jobs:
             the-llm-adventure-version.json
 
       - name: Publish release
+        # Nur von main: Ein Lauf auf einem Branch soll das "latest"-Release nicht überschreiben.
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest

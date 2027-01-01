@@ -2,32 +2,40 @@ package com.appsonar.thellmadventure
 
 import android.os.Bundle
 import android.view.View
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.appsonar.thellmadventure.api.LlmClient
-import com.appsonar.thellmadventure.api.StorySynthApi
 import com.appsonar.thellmadventure.audio.Speaker
 import com.appsonar.thellmadventure.data.SaveStore
 import com.appsonar.thellmadventure.data.StoryTemplates
 import com.appsonar.thellmadventure.databinding.ActivityNewGameBinding
+import com.appsonar.thellmadventure.hintergrund.StoryWeber
 import com.appsonar.thellmadventure.world.Frame
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Der Weg in eine neue Welt: Basis-Story wählen → ein paar verdeckte Fragen
  * (als In-Fiction-Momente getarnt) → die KI webt daraus eine Geschichte mit
  * geheimem Ziel. Die Fragen konfigurieren die Story, ohne dass es wie
  * Konfiguration aussieht.
+ *
+ * Gewebt wird im [StoryWeber], nicht hier: Der Bildschirm zeigt nur dessen
+ * Stand und darf jederzeit gedreht, minimiert oder neu erstellt werden.
  */
 class NewGameActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityNewGameBinding
-    private lateinit var baseStory: Frame.BaseStory
+    private var baseStory: Frame.BaseStory? = null
     private lateinit var speaker: Speaker
     private val tags = mutableListOf<String>()
     private var questionIndex = 0
+    private var retryDialog: AlertDialog? = null
+
+    /** Beginn des laufenden Webens (0 = keines) — findet die Welt nach einem Prozess-Neustart wieder. */
+    private var webtSeit = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,24 +45,73 @@ class NewGameActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         speaker = Speaker(this)
 
-        showStoryPicker()
+        // Frisch geöffnet: Ein altes, nicht abgeholtes Ergebnis zählt nicht mehr
+        // (die Welt liegt als Spielstand in der Liste).
+        if (savedInstanceState == null) StoryWeber.quittieren() else wiederherstellen(savedInstanceState)
+        if (StoryWeber.stand.value == StoryWeber.Stand.Ruht) zeigeSchritt()
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { StoryWeber.stand.collect(::zeigeStand) }
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        retryDialog?.dismiss()
         speaker.shutdown()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_BASIS, baseStory?.id)
+        outState.putStringArrayList(STATE_TAGS, ArrayList(tags))
+        outState.putInt(STATE_FRAGE, questionIndex)
+        outState.putLong(STATE_WEBT_SEIT, webtSeit)
+    }
+
+    private fun wiederherstellen(state: Bundle) {
+        val id = state.getString(STATE_BASIS)
+        baseStory = Frame.BASIS_STORYS.firstOrNull { it.id == id }
+        tags.addAll(state.getStringArrayList(STATE_TAGS).orEmpty())
+        questionIndex = state.getInt(STATE_FRAGE)
+        webtSeit = state.getLong(STATE_WEBT_SEIT)
+    }
+
+    /** Zeigt den Schritt, an dem der Spieler steht, solange nicht gewebt wird. */
+    private fun zeigeSchritt() {
+        val story = baseStory
+        when {
+            story == null -> showStoryPicker()
+            questionIndex < story.intake.size -> showNextQuestion()
+            else -> {
+                // Android hat die App beim Weben beendet. Vielleicht war die Welt schon fertig.
+                val fertig = SaveStore.getAll(this)
+                    .firstOrNull { webtSeit > 0 && it.createdAt >= webtSeit && it.playtimeMs == 0L }
+                if (fertig != null) oeffneSpiel(fertig.id) else showRetry(getString(R.string.newgame_weave_interrupted))
+            }
+        }
+    }
+
+    private fun oeffneSpiel(saveId: String) {
+        startActivity(
+            android.content.Intent(this, GameActivity::class.java)
+                .putExtra(GameActivity.EXTRA_SAVE_ID, saveId)
+        )
+        finish()
     }
 
     // ---- Schritt 1: Basis-Story wählen ---------------------------------------
 
     private fun showStoryPicker() {
+        baseStory = null
+        questionIndex = 0
+        tags.clear()
+        webtSeit = 0L
         binding.questionText.text = getString(R.string.newgame_pick_title)
         binding.optionContainer.removeAllViews()
         Frame.BASIS_STORYS.forEach { story ->
             addOption("${story.titel} — ${story.untertitel}") {
                 baseStory = story
-                questionIndex = 0
-                tags.clear()
                 showNextQuestion()
             }
         }
@@ -76,11 +133,7 @@ class NewGameActivity : AppCompatActivity() {
     private fun startFromTemplate(template: StoryTemplates.Template) {
         val save = StoryTemplates.newSaveFrom(template, template.name)
         SaveStore.add(this, save)
-        startActivity(
-            android.content.Intent(this, GameActivity::class.java)
-                .putExtra(GameActivity.EXTRA_SAVE_ID, save.id)
-        )
-        finish()
+        oeffneSpiel(save.id)
     }
 
     private fun addSectionLabel(text: String) {
@@ -98,11 +151,12 @@ class NewGameActivity : AppCompatActivity() {
     // ---- Schritt 2: verdeckte Intake-Fragen -----------------------------------
 
     private fun showNextQuestion() {
-        if (questionIndex >= baseStory.intake.size) {
+        val story = baseStory ?: return showStoryPicker()
+        if (questionIndex >= story.intake.size) {
             synthesize()
             return
         }
-        val question = baseStory.intake[questionIndex]
+        val question = story.intake[questionIndex]
         binding.questionText.text = question.text
         speaker.speak(this, question.text)
         binding.optionContainer.removeAllViews()
@@ -134,26 +188,31 @@ class NewGameActivity : AppCompatActivity() {
     // ---- Schritt 3: KI-Synthese (mit Lade-Overlay) ----------------------------
 
     private fun synthesize() {
-        binding.questionText.text = getString(R.string.newgame_weaving)
+        val story = baseStory ?: return showStoryPicker()
+        webtSeit = System.currentTimeMillis()
         speaker.speak(this, getString(R.string.newgame_weaving))
-        binding.optionContainer.removeAllViews()
-        setLoading(true, getString(R.string.newgame_weaving_flavor))
+        StoryWeber.starten(this, StoryWeber.Auftrag(story, tags.toList()))
+    }
 
-        lifecycleScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    StorySynthApi.synthesize(this@NewGameActivity, baseStory, tags.toList())
-                }
+    private fun zeigeStand(stand: StoryWeber.Stand) {
+        when (stand) {
+            StoryWeber.Stand.Ruht -> Unit
+            is StoryWeber.Stand.Webt -> {
+                uebernehmen(stand.auftrag)
+                if (webtSeit == 0L) webtSeit = System.currentTimeMillis()
+                binding.questionText.text = getString(R.string.newgame_weaving)
+                binding.optionContainer.removeAllViews()
+                setLoading(true, getString(R.string.newgame_weaving_flavor))
             }
-            setLoading(false, "")
-            result.onSuccess { save ->
-                SaveStore.add(this@NewGameActivity, save)
-                startActivity(
-                    android.content.Intent(this@NewGameActivity, GameActivity::class.java)
-                        .putExtra(GameActivity.EXTRA_SAVE_ID, save.id)
-                )
-                finish()
-            }.onFailure { error ->
+            is StoryWeber.Stand.Fertig -> {
+                setLoading(false, "")
+                StoryWeber.quittieren()
+                oeffneSpiel(stand.saveId)
+            }
+            is StoryWeber.Stand.Gescheitert -> {
+                setLoading(false, "")
+                uebernehmen(stand.auftrag)
+                val error = stand.grund
                 // Grund ins Logcat — Ursache in der Meldung selbst, weil MIUI
                 // den Stacktrace-Anteil von Log.e gelegentlich verschluckt.
                 android.util.Log.e(
@@ -162,22 +221,35 @@ class NewGameActivity : AppCompatActivity() {
                 )
                 // API-Fehler sprechen für sich; sonst den Grund mitnennen,
                 // damit ein Fehlschlag auch ohne Logcat einzuordnen ist.
-                val message = (error as? LlmClient.ApiException)?.message
-                    ?: getString(
-                        R.string.newgame_weave_failed_reason,
-                        (error.message ?: error.javaClass.simpleName).take(200),
-                    )
-                showRetry(message)
+                showRetry(
+                    (error as? LlmClient.ApiException)?.message
+                        ?: getString(
+                            R.string.newgame_weave_failed_reason,
+                            (error.message ?: error.javaClass.simpleName).take(320),
+                        )
+                )
             }
         }
     }
 
+    /** Der Auftrag kann von einem früheren, inzwischen verlassenen Bildschirm stammen. */
+    private fun uebernehmen(auftrag: StoryWeber.Auftrag) {
+        baseStory = auftrag.basis
+        tags.clear()
+        tags.addAll(auftrag.tags)
+        questionIndex = auftrag.basis.intake.size
+    }
+
     private fun showRetry(message: String) {
-        androidx.appcompat.app.AlertDialog.Builder(this)
+        if (retryDialog?.isShowing == true) return
+        retryDialog = AlertDialog.Builder(this)
             .setTitle(R.string.newgame_weave_failed_title)
             .setMessage(message)
             .setPositiveButton(R.string.newgame_retry) { _, _ -> synthesize() }
-            .setNegativeButton(R.string.cancel) { _, _ -> showStoryPicker() }
+            .setNegativeButton(R.string.cancel) { _, _ ->
+                StoryWeber.quittieren()
+                showStoryPicker()
+            }
             .setCancelable(false)
             .show()
     }
@@ -190,5 +262,12 @@ class NewGameActivity : AppCompatActivity() {
     override fun onSupportNavigateUp(): Boolean {
         finish()
         return true
+    }
+
+    private companion object {
+        const val STATE_BASIS = "basis"
+        const val STATE_TAGS = "tags"
+        const val STATE_FRAGE = "frage"
+        const val STATE_WEBT_SEIT = "webtSeit"
     }
 }

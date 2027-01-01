@@ -66,7 +66,10 @@ Native Android-App (Kotlin, Gradle KTS, minSdk 26 / compileSdk 34, JDK 17,
 ViewBinding). Bindet `:common` über `../android-apps-common/android` ein
 (Geschwister-Repo). LLM-Zugriff
 per OkHttp direkt gegen die Anthropic- (Messages API) bzw. OpenAI-Endpunkte,
-mit optionalen Structured Outputs und tolerantem JSON-Parser als Rückfall.
+mit optionalen Structured Outputs und tolerantem JSON-Parser als Rückfall:
+Lehnt ein Modell das Schema ab, steht es ausgeschrieben im Prompt. Lange
+KI-Anfragen laufen unabhängig vom Bildschirm weiter (`StoryWeber`,
+Vordergrund-Dienst `KiDienst`) — Drehen und Minimieren brechen nichts ab.
 
 ### Tests
 

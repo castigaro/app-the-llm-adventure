@@ -18,6 +18,31 @@ import org.json.JSONObject
  */
 object Schemas {
 
+    /**
+     * Ein Schema als ausgeschriebene Vorlage für den Prompt — der Ersatz, wenn
+     * ein Modell das Schema selbst nicht annimmt. Aus dem Schema abgeleitet,
+     * damit beide nie auseinanderlaufen.
+     */
+    fun vorlage(schema: JSONObject): String {
+        schema.optJSONArray("anyOf")?.let { arten ->
+            return (0 until arten.length()).joinToString(" oder ") { vorlage(arten.getJSONObject(it)) }
+        }
+        schema.optJSONArray("enum")?.let { werte ->
+            return (0 until werte.length()).joinToString("|", "\"", "\"") { werte.getString(it) }
+        }
+        return when (schema.optString("type")) {
+            "object" -> {
+                val felder = schema.optJSONObject("properties") ?: JSONObject()
+                felder.keys().asSequence().joinToString(", ", "{", "}") { "\"$it\": ${vorlage(felder.getJSONObject(it))}" }
+            }
+            "array" -> "[${schema.optJSONObject("items")?.let(::vorlage).orEmpty()}, …]"
+            "integer" -> "0"
+            "boolean" -> "false"
+            "null" -> "null"
+            else -> "\"…\""
+        }
+    }
+
     // ---- Bausteine -----------------------------------------------------------
 
     private fun obj(vararg props: Pair<String, JSONObject>): JSONObject = JSONObject().apply {

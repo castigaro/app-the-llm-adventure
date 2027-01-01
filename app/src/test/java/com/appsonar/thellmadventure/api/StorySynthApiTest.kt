@@ -133,4 +133,89 @@ class StorySynthApiTest {
         assertNotNull(save.world.story)
         assertEquals(2, server.requestCount)
     }
+
+    // ---- Antworten ohne erzwungenes Schema -----------------------------------
+
+    private fun schemaAbgelehnt() = MockResponse().setResponseCode(400).setBody(
+        JSONObject().put("error", JSONObject().put("message", "Schema is too complex for compilation.")).toString()
+    )
+
+    private fun story(aendern: JSONObject.() -> Unit): String = JSONObject(validStory()).apply(aendern).toString()
+
+    private fun synthesize() =
+        StorySynthApi.synthesize(context, Frame.baseStory("mondstation"), listOf("praktisch"))
+
+    private fun zielVon(save: com.appsonar.thellmadventure.data.GameSave): Item =
+        save.world.items[save.world.story!!.geheimesZiel.zielId]!!
+
+    @Test
+    fun `abgelehntes Schema steht danach ausgeschrieben in der Anfrage`() {
+        server.enqueue(schemaAbgelehnt())
+        server.enqueue(anthropic(validStory()))
+
+        assertEquals("Kernschlüssel", zielVon(synthesize()).name)
+
+        val mitSchema = JSONObject(server.takeRequest().body.readUtf8())
+        assertTrue(mitSchema.has("output_config"))
+        assertTrue("\"zielItem\": {" !in mitSchema.getString("system"))
+        val ohneSchema = JSONObject(server.takeRequest().body.readUtf8())
+        assertTrue(!ohneSchema.has("output_config"))
+        assertTrue("\"zielItem\": {" in ohneSchema.getString("system"))
+    }
+
+    @Test
+    fun `Zielobjekt als blosser Text wird angenommen`() {
+        server.enqueue(schemaAbgelehnt())
+        server.enqueue(anthropic(story { put("zielItem", "Der Kernschlüssel – warm und schwer, er summt leise") }))
+
+        val ziel = zielVon(synthesize())
+
+        assertEquals("Der Kernschlüssel", ziel.name)
+        assertTrue("summt leise" in ziel.beschreibung)
+        assertEquals(StorySynthApi.HOLDER_HIDDEN, ziel.holder)
+        assertEquals("kein zweiter, bezahlter Aufruf", 2, server.requestCount)
+    }
+
+    @Test
+    fun `abweichender Feldname und Umschlag werden gelesen`() {
+        server.enqueue(anthropic(JSONObject().put("geschichte", JSONObject(validStory()).apply {
+            put("ziel_objekt", getJSONObject("zielItem"))
+            remove("zielItem")
+        }).toString()))
+
+        val save = synthesize()
+
+        assertEquals("Kernschlüssel", zielVon(save).name)
+        assertEquals("Das Echo der Station", save.name)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `fehlt das Zielobjekt zweimal entsteht ein Ersatz`() {
+        repeat(2) { server.enqueue(anthropic(story { remove("zielItem") })) }
+
+        val save = synthesize()
+
+        assertTrue(zielVon(save).name.isNotBlank())
+        assertEquals("Er öffnet den Reaktor.", save.world.story!!.geheimesZiel.umschreibung)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `scheitert die Nachfrage zaehlt die brauchbare erste Antwort`() {
+        server.enqueue(anthropic(story { remove("zielItem") }))
+        server.enqueue(anthropic("Entschuldige, das geht nicht."))
+
+        assertEquals("Das Echo der Station", synthesize().name)
+    }
+
+    @Test
+    fun `unbrauchbare Antwort nennt Felder und Grund der Schema-Ablehnung`() {
+        server.enqueue(schemaAbgelehnt())
+        repeat(2) { server.enqueue(anthropic(JSONObject().put("titel", "Nur ein Titel").toString())) }
+
+        val meldung = runCatching { synthesize() }.exceptionOrNull()?.message.orEmpty()
+
+        assertTrue(meldung, "startgebiet" in meldung && "titel" in meldung && "too complex" in meldung)
+    }
 }

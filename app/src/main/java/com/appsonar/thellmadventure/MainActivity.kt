@@ -7,6 +7,9 @@ import android.view.MenuItem
 import android.view.View
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.appsonar.common.llm.ProviderSettings
 import com.appsonar.common.update.UpdateChecker
@@ -14,6 +17,8 @@ import com.appsonar.common.update.UpdateUi
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.data.SaveStore
 import com.appsonar.thellmadventure.databinding.ActivityMainBinding
+import com.appsonar.thellmadventure.hintergrund.StoryWeber
+import kotlinx.coroutines.launch
 
 /**
  * Der Hauptbildschirm: Titel, Spielstandsliste, „Weiterspielen" und „Neues
@@ -49,6 +54,13 @@ class MainActivity : AppCompatActivity() {
         binding.buttonNewGame.setOnClickListener { startNewGame() }
 
         UpdateUi.checkSilently(this, binding.root, updateChecker)
+
+        // Eine verlassene Geschichte webt im Hintergrund weiter — fertig taucht sie hier auf.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                StoryWeber.stand.collect { if (it is StoryWeber.Stand.Fertig) refreshSaves() }
+            }
+        }
     }
 
     override fun onResume() {

@@ -9,6 +9,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.appsonar.thellmadventure.api.CraftApi
 import com.appsonar.thellmadventure.api.DialogApi
@@ -27,6 +28,7 @@ import com.appsonar.thellmadventure.databinding.ActivityGameBinding
 import com.appsonar.thellmadventure.game.Effect
 import com.appsonar.thellmadventure.game.GameEngine
 import com.appsonar.thellmadventure.game.GoalChecker
+import com.appsonar.thellmadventure.hintergrund.KiDienst
 import com.appsonar.thellmadventure.render.IsoView
 import com.appsonar.thellmadventure.ui.CraftingController
 import com.appsonar.thellmadventure.ui.InventoryBarAdapter
@@ -148,7 +150,8 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     override fun onResume() {
         super.onResume()
         resumedAt = System.currentTimeMillis()
-        binding.isoView.animate = true
+        // Läuft noch eine Generierung, bleibt die Spielfläche ruhig (siehe setLoading).
+        binding.isoView.animate = !busy
         applyFullscreen(AppSettings.isFullscreen(this))
         playRoomMusic()
     }
@@ -159,7 +162,8 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         speaker.stop()
         music.stop()
         save.playtimeMs += System.currentTimeMillis() - resumedAt
-        autosave()
+        // Während die KI baut, gehört die Welt dem IO-Thread — er sichert sie danach selbst.
+        if (!busy) autosave()
     }
 
     /** Spielt die Melodie des aktuellen Orts (manifestierte KI-Melodie oder eingebaute). */
@@ -247,91 +251,76 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
 
     /** Unentdeckte Tür → Raum von der KI erzeugen lassen (mit Lade-Overlay). */
     private fun generateRoom(door: Door) {
-        if (busy) return
         val origin = save.world.room(save.roomId) ?: return
-        setLoading(true, getString(R.string.room_generating))
-        lifecycleScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    RoomGenApi.generate(this@GameActivity, save, origin, door)
-                }
-            }
-            setLoading(false, "")
-            result.onSuccess { room ->
-                val entry = entryTile(room, from = origin.id)
-                Sfx.play(this@GameActivity, Sfx.DOOR)
-                enterRoom(room.id, entry)
-                commentNewPlace(room.name)
-                autosave()
-            }.onFailure { error ->
-                logGenError("Raum-Generierung", error)
-                // Kein Offline-Inhalt: Tür „klemmt" und bleibt erneut versuchbar.
-                comment(getString(R.string.door_stuck))
-                (error as? LlmClient.ApiException)?.message?.let {
-                    android.widget.Toast.makeText(this@GameActivity, it, android.widget.Toast.LENGTH_LONG).show()
-                }
-            }
-        }
+        erschaffen(
+            "Raum-Generierung", R.string.room_generating, R.string.door_stuck,
+            { RoomGenApi.generate(this, save, origin, door) },
+        ) { room -> betreteNeuenRaum(room, from = origin.id) }
     }
 
     /** Gebäude mit unentdecktem Inneren → Innenraum von der KI erzeugen lassen. */
     private fun generateInterior(building: Building) {
-        if (busy) return
-        setLoading(true, getString(R.string.room_generating))
-        lifecycleScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    RoomGenApi.generateInterior(this@GameActivity, save, building)
-                }
-            }
-            setLoading(false, "")
-            result.onSuccess { room ->
-                val entry = entryTile(room, from = "${RoomGenApi.WELT_PREFIX}${building.id}")
-                Sfx.play(this@GameActivity, Sfx.DOOR)
-                enterRoom(room.id, entry)
-                commentNewPlace(room.name)
-                autosave()
-            }.onFailure { error ->
-                logGenError("Innenraum-Generierung", error)
-                comment(getString(R.string.door_stuck))
-                (error as? LlmClient.ApiException)?.message?.let {
-                    android.widget.Toast.makeText(this@GameActivity, it, android.widget.Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
-    /** Ursache ins Logcat — MIUI verschluckt Stacktraces von Log.e gern. */
-    private fun logGenError(wo: String, error: Throwable) {
-        android.util.Log.e("LlmAdventure", "$wo fehlgeschlagen: $error / Ursache: ${error.cause}")
+        erschaffen(
+            "Innenraum-Generierung", R.string.room_generating, R.string.door_stuck,
+            { RoomGenApi.generateInterior(this, save, building) },
+        ) { room -> betreteNeuenRaum(room, from = "${RoomGenApi.WELT_PREFIX}${building.id}") }
     }
 
     /** Nebelrand → Nachbarparzelle von der KI erzeugen lassen. */
     private fun generateParcel(gx: Int, gy: Int) {
-        if (busy) return
         if (save.world.outdoor?.parcelAt(gx, gy) != null) return
-        setLoading(true, getString(R.string.land_forming))
+        erschaffen(
+            "Parzellen-Generierung", R.string.land_forming, R.string.fog_stays,
+            { ParcelGenApi.generate(this, save, gx, gy) },
+        ) { parcel ->
+            // Kein Ortswechsel: der Nebel weicht, die Karte wächst weiter.
+            // Die Terrain-Pictures der Nachbarn sind jetzt veraltet (Säume).
+            binding.isoView.kartenCacheLeeren()
+            binding.roomLabel.text =
+                save.world.outdoor?.parcelForTile(save.ptx, save.pty)?.name ?: parcel.name
+            commentNewPlace(parcel.name)
+        }
+    }
+
+    private fun betreteNeuenRaum(room: Room, from: String) {
+        Sfx.play(this, Sfx.DOOR)
+        enterRoom(room.id, entryTile(room, from))
+        commentNewPlace(room.name)
+    }
+
+    /**
+     * Lässt die KI einen neuen Ort erschaffen. Der Aufruf übersteht das
+     * Minimieren ([KiDienst]); die neue Welt wird sofort gesichert, gezeigt
+     * (und vertont) wird sie erst, wenn der Spieler wieder hinsieht.
+     */
+    private fun <T> erschaffen(
+        wo: String,
+        ladetext: Int,
+        misserfolg: Int,
+        bauen: () -> T,
+        zeigen: (T) -> Unit,
+    ) {
+        if (busy) return
+        setLoading(true, getString(ladetext))
         lifecycleScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    ParcelGenApi.generate(this@GameActivity, save, gx, gy)
+                    KiDienst.waehrend(this@GameActivity) { bauen() }.also { SaveStore.update(this@GameActivity, save) }
                 }
             }
-            setLoading(false, "")
-            result.onSuccess { parcel ->
-                // Kein Ortswechsel: der Nebel weicht, die Karte wächst weiter.
-                // Die Terrain-Pictures der Nachbarn sind jetzt veraltet (Säume).
-                binding.isoView.kartenCacheLeeren()
-                binding.roomLabel.text =
-                    save.world.outdoor?.parcelForTile(save.ptx, save.pty)?.name ?: parcel.name
-                commentNewPlace(parcel.name)
-                autosave()
-            }.onFailure { error ->
-                logGenError("Parzellen-Generierung", error)
-                // Kein Offline-Inhalt: der Nebel „weicht nicht" — erneut versuchbar.
-                comment(getString(R.string.fog_stays))
-                (error as? LlmClient.ApiException)?.message?.let {
-                    android.widget.Toast.makeText(this@GameActivity, it, android.widget.Toast.LENGTH_LONG).show()
+            withResumed {
+                setLoading(false, "")
+                result.onSuccess {
+                    zeigen(it)
+                    autosave()
+                }.onFailure { error ->
+                    // Ursache ins Logcat — MIUI verschluckt Stacktraces von Log.e gern.
+                    android.util.Log.e("LlmAdventure", "$wo fehlgeschlagen: $error / Ursache: ${error.cause}")
+                    // Kein Offline-Inhalt: Tür „klemmt", Nebel „weicht nicht" — erneut versuchbar.
+                    comment(getString(misserfolg))
+                    (error as? LlmClient.ApiException)?.message?.let {
+                        android.widget.Toast.makeText(this@GameActivity, it, android.widget.Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
