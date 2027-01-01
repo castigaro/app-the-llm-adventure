@@ -40,6 +40,10 @@
     <string name="help_key_title">Warum ein API-Key?</string>
     <string name="help_key">Das Spiel läuft lokal auf deinem Gerät und spricht direkt mit dem KI-Anbieter deiner Wahl. Der Key bleibt auf dem Gerät. Kosten entstehen nur für die tatsächlich erzeugten Inhalte und werden in den App-Einstellungen mitgezählt.</string>
 
+    <!-- Hintergrund-Dienst während langer KI-Anfragen -->
+    <string name="ki_dienst_kanal">Weben im Hintergrund</string>
+    <string name="ki_dienst_text">Die KI webt an deiner Welt …</string>
+
     <!-- Neues Spiel / Intake -->
     <string name="newgame_title">Neue Welt</string>
     <string name="newgame_pick_title">Wo beginnt deine Geschichte?</string>
@@ -47,6 +51,7 @@
     <string name="newgame_weaving_flavor">Aus deinen Antworten entsteht eine Welt mit einem geheimen Ziel …</string>
     <string name="newgame_weave_failed_title">Noch nicht …</string>
     <string name="newgame_weave_failed_reason">Die Geschichte wollte sich noch nicht weben: Die Antwort der KI war unbrauchbar (%1$s). Erneut versuchen?</string>
+    <string name="newgame_weave_interrupted">Das Weben wurde unterbrochen, weil Android die App beendet hat. Erneut versuchen?</string>
     <string name="newgame_retry">Erneut versuchen</string>
     <string name="newgame_your_stories">Deine gesicherten Geschichten</string>
     <string name="newgame_template_option">📖 %1$s</string>

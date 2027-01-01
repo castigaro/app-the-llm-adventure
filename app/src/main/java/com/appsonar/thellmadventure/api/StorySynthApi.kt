@@ -1,7 +1,9 @@
 package com.appsonar.thellmadventure.api
 
 import android.content.Context
+import android.util.Log
 import com.appsonar.thellmadventure.data.GameSave
+import com.appsonar.thellmadventure.gen.AntwortLeser
 import com.appsonar.thellmadventure.gen.ContentValidator
 import com.appsonar.thellmadventure.world.Building
 import com.appsonar.thellmadventure.world.BuildingStyle
@@ -65,35 +67,58 @@ object StorySynthApi {
         val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, user))
         // 8192: Das Startgebiet (12 Geländezeilen, Gebäude, Requisiten) ist die
         // größte Einzelantwort des Spiels — 4096 wäre knapp.
-        val raw = LlmClient.chat(context, system, turns, maxTokens = 8192, schema = Schemas.storySynthese())
-        val save = try {
-            build(LlmClient.extractJson(raw), basis)
+        val schema = Schemas.storySynthese()
+        val raw = LlmClient.chat(context, system, turns, maxTokens = 8192, schema = schema)
+        val fehler = try {
+            return build(LlmClient.extractJson(raw), basis)
         } catch (e: Exception) {
-            if (e is LlmClient.ApiException && !e.message.orEmpty().startsWith("Antwort nicht lesbar")) throw e
-            // Ein Wiederholungsversuch mit Fehler-Feedback.
-            val retryTurns = turns +
-                LlmClient.Turn(LlmClient.Turn.ROLE_ASSISTANT, raw) +
-                LlmClient.Turn(
-                    LlmClient.Turn.ROLE_USER,
-                    "Deine Antwort war ungültig (${e.message}). Antworte erneut, exakt nach Schema, nur JSON.",
-                )
-            val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 8192, schema = Schemas.storySynthese())
-            build(LlmClient.extractJson(raw2), basis)
+            e
         }
-        return save
+        // Ein Wiederholungsversuch mit Fehler-Feedback.
+        Log.w(TAG, "Erste Story-Antwort unbrauchbar (${fehler.message})")
+        val retryTurns = turns +
+            LlmClient.Turn(LlmClient.Turn.ROLE_ASSISTANT, raw) +
+            LlmClient.Turn(
+                LlmClient.Turn.ROLE_USER,
+                "Deine Antwort war ungültig (${fehler.message}). Antworte erneut, exakt nach Schema, nur JSON.",
+            )
+        return try {
+            val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 8192, schema = schema)
+            build(LlmClient.extractJson(raw2), basis, zielErsatz = true)
+        } catch (e: Exception) {
+            // Beide Antworten sind bezahlt: Fehlte der ersten nur das Ziel,
+            // spielt sie sich mit einem Ersatz — besser als gar keine Geschichte.
+            runCatching { build(LlmClient.extractJson(raw), basis, zielErsatz = true) }.getOrNull()
+                ?: throw mitSchemaHinweis(context, schema, e)
+        }
     }
 
-    private fun build(json: JSONObject, basis: Frame.BaseStory): GameSave {
-        val gebietJson = json.optJSONObject("startgebiet")
-            ?: throw ContentValidator.ValidationException("Feld 'startgebiet' fehlt")
-        val zielJson = json.optJSONObject("zielItem")
-            ?: throw ContentValidator.ValidationException("Feld 'zielItem' fehlt")
+    /** Ergänzt Inhaltsfehler um den Grund, falls ohne erzwungenes Schema gefragt wurde. */
+    private fun mitSchemaHinweis(context: Context, schema: JSONObject, fehler: Exception): Exception {
+        if (fehler !is ContentValidator.ValidationException) return fehler
+        val grund = LlmClient.ablehnungsgrund(context, schema) ?: return fehler
+        return ContentValidator.ValidationException("${fehler.message}; Schema abgelehnt: ${grund.take(120)}")
+    }
+
+    /**
+     * Baut die Welt aus der Antwort. [zielErsatz] = true erfindet ein fehlendes
+     * Zielobjekt, statt die Antwort zu verwerfen.
+     */
+    private fun build(antwort: JSONObject, basis: Frame.BaseStory, zielErsatz: Boolean = false): GameSave {
+        val json = AntwortLeser.auspacken(antwort, "startgebiet")
+        val gebietJson = AntwortLeser.feld(json, "startgebiet") as? JSONObject
+            ?: throw ContentValidator.ValidationException(
+                "Feld 'startgebiet' fehlt, erhalten: ${AntwortLeser.felder(antwort)}"
+            )
 
         val world = WorldState()
         world.outdoor = OutdoorMap()
 
-        val zielItem = ContentValidator.buildItem(zielJson, world)
-            ?: throw ContentValidator.ValidationException("zielItem braucht einen Namen")
+        val zielItem = AntwortLeser.item(AntwortLeser.feld(json, "zielItem", "zielObjekt", "zielGegenstand"), world)
+            ?: (if (zielErsatz) AntwortLeser.item(ERSATZ_ZIEL, world) else null)
+            ?: throw ContentValidator.ValidationException(
+                "Feld 'zielItem' fehlt oder hat keinen Namen, erhalten: ${AntwortLeser.felder(json)}"
+            )
         zielItem.holder = HOLDER_HIDDEN
         world.addItem(zielItem)
 
@@ -107,11 +132,9 @@ object StorySynthApi {
         // Startinventar (max 2)
         json.optJSONArray("startInventar")?.let { arr ->
             for (i in 0 until minOf(arr.length(), 2)) {
-                arr.optJSONObject(i)?.let { itemJson ->
-                    ContentValidator.buildItem(itemJson, world)?.let { item ->
-                        item.holder = Item.HOLDER_INVENTORY
-                        world.addItem(item)
-                    }
+                AntwortLeser.item(arr.opt(i), world)?.let { item ->
+                    item.holder = Item.HOLDER_INVENTORY
+                    world.addItem(item)
                 }
             }
         }
@@ -188,6 +211,11 @@ object StorySynthApi {
         }
         return cx to cy
     }
+
+    private const val TAG = "LlmAdventure"
+
+    /** Zielobjekt, falls die KI auch auf Nachfrage keines nennt („Name: Beschreibung"). */
+    private const val ERSATZ_ZIEL = "Das verschollene Kleinod: Niemand weiß, wie es aussieht. Du wirst es erkennen."
 
     /** Holder-Wert des noch nicht platzierten Zielobjekts. */
     const val HOLDER_HIDDEN = "versteckt"

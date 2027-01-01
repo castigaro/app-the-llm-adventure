@@ -3,6 +3,7 @@ package com.appsonar.thellmadventure.api
 import android.content.Context
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.StateDigest
+import com.appsonar.thellmadventure.gen.AntwortLeser
 import com.appsonar.thellmadventure.gen.ContentValidator
 import com.appsonar.thellmadventure.world.Building
 import com.appsonar.thellmadventure.world.Door
@@ -131,8 +132,10 @@ object RoomGenApi {
         forcePlace: Boolean,
     ): Room {
         val world = save.world
-        val raumJson = json.optJSONObject("raum")
-            ?: throw ContentValidator.ValidationException("Feld 'raum' fehlt")
+        // Ohne erzwungenes Schema steht der Raum manchmal direkt oben.
+        val raumJson = AntwortLeser.feld(json, "raum") as? JSONObject
+            ?: json.takeIf { AntwortLeser.feld(it, "tueren", "requisiten") != null }
+            ?: throw ContentValidator.ValidationException("Feld 'raum' fehlt, erhalten: ${AntwortLeser.felder(json)}")
 
         val room = ContentValidator.buildRoom(
             raumJson, world,

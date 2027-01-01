@@ -157,6 +157,22 @@ class LlmClientTest {
         assertTrue("zweiter Versuch ohne Schema", !second.has("output_config"))
     }
 
+    @Test
+    fun `abgelehntes Schema schaltet andere Schemas nicht ab`() {
+        useAnthropic()
+        server.enqueue(MockResponse().setResponseCode(400).setBody("{}"))
+        repeat(3) { server.enqueue(MockResponse().setBody(anthropicBody("ok"))) }
+        val gross = JSONObject().put("type", "object")
+        val klein = JSONObject().put("type", "string")
+
+        anfrage(gross)
+        anfrage(gross)
+        anfrage(klein)
+
+        val mitSchema = (1..4).map { JSONObject(server.takeRequest().body.readUtf8()).has("output_config") }
+        assertEquals(listOf(true, false, false, true), mitSchema)
+    }
+
     private fun anfrage(schema: JSONObject? = null) =
         LlmClient.chat(context, "sys", listOf(LlmClient.Turn("user", "hi")), 1024, schema)
 

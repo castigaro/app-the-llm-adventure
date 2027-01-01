@@ -13,6 +13,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -22,8 +23,9 @@ import java.util.concurrent.TimeUnit
  *    gemeint ist die sichtbare Antwort — Denkphase und Token-Reserve regelt
  *    [LlmRequestParams] je Modell,
  *  - optionale Structured Outputs (JSON-Schema). Modelle, die das nicht
- *    können (HTTP 400), werden gemerkt und ohne Schema erneut gefragt —
- *    der ContentValidator ist ohnehin der eigentliche Torwächter.
+ *    können oder denen ein Schema zu komplex ist (HTTP 400), werden je Schema
+ *    gemerkt und ohne Zwang erneut gefragt; das Schema steht dann als Vorlage
+ *    im Prompt. Der ContentValidator ist ohnehin der eigentliche Torwächter.
  * Kosten werden über ModelPricing/ProviderSettings (:common) verbucht.
  */
 object LlmClient {
@@ -54,14 +56,14 @@ object LlmClient {
     var anthropicUrl = "https://api.anthropic.com/v1/messages"
     var openAiUrl = "https://api.openai.com/v1/chat/completions"
 
-    /** Modelle, die Structured Outputs abgelehnt haben ("provider/model"). */
-    private val noStructuredOutputs = mutableSetOf<String>()
+    /** Abgelehnte Schemas ("provider/model/schema") mit dem Grund des Anbieters. */
+    private val abgelehnteSchemas: MutableMap<String, String> = ConcurrentHashMap()
 
     /** Wartezeit vor der ersten Transient-Wiederholung (Tests setzen sie herunter). */
     internal var retryDelayMs = 1500L
 
     internal fun resetForTest() {
-        noStructuredOutputs.clear()
+        abgelehnteSchemas.clear()
         retryDelayMs = 1L
         httpClient = client
     }
@@ -75,23 +77,38 @@ object LlmClient {
     ): String {
         val config = ProviderSettings.activeConfig(context, ModelSet.AKTUELL)
             ?: throw ApiException("Kein aktiver API-Key — in den App-Einstellungen hinterlegen.")
-        val schemaKey = "${config.provider}/${config.model}"
-        val useSchema = schema != null && schemaKey !in noStructuredOutputs
+        val schemaKey = schema?.let { schemaKey(config, it) }
 
-        val activeSchema = if (useSchema) schema else null
+        fun anfragen(): String {
+            val erzwingen = schemaKey != null && schemaKey !in abgelehnteSchemas
+            val prompt = if (schema == null || erzwingen) systemPrompt else mitVorlage(systemPrompt, schema)
+            return requestWithRetry(context, config, prompt, turns, maxTokens, schema.takeIf { erzwingen })
+        }
+
         return try {
-            requestWithRetry(context, config, systemPrompt, turns, maxTokens, activeSchema)
+            anfragen()
         } catch (e: SchemaRejectedException) {
-            // Modell kann kein Structured Output → merken und ohne Schema erneut.
-            noStructuredOutputs.add(schemaKey)
-            requestWithRetry(context, config, systemPrompt, turns, maxTokens, schema = null)
+            // Merken und mit ausgeschriebener Vorlage statt Schema erneut fragen.
+            abgelehnteSchemas[schemaKey!!] = e.message.orEmpty()
+            anfragen()
         } catch (e: ApiException) {
             if (!e.message.orEmpty().startsWith("Leere Antwort")) throw e
             // Leere Antworten sind meist transient — einmal automatisch wiederholen.
             Log.w(TAG, "Leere Antwort vom Modell — zweiter Versuch (${e.message})")
-            requestWithRetry(context, config, systemPrompt, turns, maxTokens, activeSchema)
+            anfragen()
         }
     }
+
+    private fun schemaKey(config: ProviderSettings.ActiveConfig, schema: JSONObject): String =
+        "${config.provider}/${config.model}/${schema.toString().hashCode()}"
+
+    private fun mitVorlage(systemPrompt: String, schema: JSONObject): String =
+        "$systemPrompt\n\nVEREINBARTES SCHEMA (genau diese Felder und Verschachtelung, alle Pflicht; " +
+            "… steht für Inhalt bzw. weitere Einträge):\n${Schemas.vorlage(schema)}"
+
+    /** Warum der Anbieter [schema] beim aktuellen Modell abgelehnt hat — null, wenn nicht geschehen. */
+    fun ablehnungsgrund(context: Context, schema: JSONObject): String? =
+        ProviderSettings.activeConfig(context, ModelSet.AKTUELL)?.let { abgelehnteSchemas[schemaKey(it, schema)] }
 
     /**
      * Führt die Anfrage aus und wiederholt sie bei vorübergehenden

@@ -9,7 +9,8 @@ import java.io.File
  * anderen AppSonar-Apps (schlanker als eine Datenbank), aber EINE DATEI PRO
  * SPIELSTAND: die KI-generierten Welten wachsen auf hunderte Kilobyte, und
  * der Autosave nach jeder Aktion soll nur den eigenen Stand schreiben.
- * Geschrieben wird atomar (Temp-Datei + Umbenennen).
+ * Geschrieben wird atomar (Temp-Datei + Umbenennen). Alle Zugriffe sind
+ * synchronisiert: Der StoryWeber legt Stände aus einem Hintergrund-Thread an.
  */
 object SaveStore {
 
@@ -47,23 +48,28 @@ object SaveStore {
         tmp.renameTo(target)
     }
 
+    @Synchronized
     fun getAll(context: Context): List<GameSave> =
         load(context).values.sortedByDescending { it.updatedAt }
 
+    @Synchronized
     fun get(context: Context, id: String): GameSave? = load(context)[id]
 
+    @Synchronized
     fun add(context: Context, save: GameSave) {
         load(context)[save.id] = save
         write(context, save)
     }
 
     /** Schreibt den Stand mit frischem Zeitstempel weg — nur seine eigene Datei. */
+    @Synchronized
     fun update(context: Context, save: GameSave) {
         save.updatedAt = System.currentTimeMillis()
         load(context)[save.id] = save
         write(context, save)
     }
 
+    @Synchronized
     fun delete(context: Context, save: GameSave) {
         load(context).remove(save.id)
         fileFor(context, save.id).delete()

@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lange KI-Anfragen überstehen das Minimieren (siehe KiDienst) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:allowBackup="true"
@@ -23,22 +27,23 @@
 
         <!-- Die isometrische Spielfläche braucht Breite — Querformat ist
              Pflicht. Die configChanges verhindern einen Activity-Neustart
-             beim Drehen. -->
+             beim Drehen (je nach Gerät ändern sich dabei auch screenLayout
+             und smallestScreenSize). -->
         <activity
             android:name=".GameActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity"
             android:screenOrientation="landscape"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
 
-        <!-- Kein Neustart beim Drehen: Während der Story-Synthese läuft ein
-             teurer KI-Aufruf im lifecycleScope, der eine Activity-Neuerstellung
-             nicht überleben würde (Fragen + Antwort wären verloren). -->
+        <!-- Kein Neustart beim Drehen, damit nichts flackert. Die
+             Story-Synthese selbst läuft im StoryWeber und übersteht auch eine
+             Neuerstellung. -->
         <activity
             android:name=".NewGameActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
 
         <activity
             android:name=".SetupActivity"
@@ -59,6 +64,11 @@
             android:name=".HelpActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity" />
+
+        <service
+            android:name=".hintergrund.KiDienst"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
     </application>
 

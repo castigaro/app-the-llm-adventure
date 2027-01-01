@@ -3,6 +3,7 @@ package com.appsonar.thellmadventure.api
 import android.content.Context
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.StateDigest
+import com.appsonar.thellmadventure.gen.AntwortLeser
 import com.appsonar.thellmadventure.gen.ContentValidator
 import com.appsonar.thellmadventure.world.Frame
 import com.appsonar.thellmadventure.world.Item
@@ -123,8 +124,10 @@ object ParcelGenApi {
         forcePlace: Boolean,
     ): Parcel {
         val world = save.world
-        val parzellenJson = json.optJSONObject("parzelle")
-            ?: throw ContentValidator.ValidationException("Feld 'parzelle' fehlt")
+        // Ohne erzwungenes Schema steht die Parzelle manchmal direkt oben.
+        val parzellenJson = AntwortLeser.feld(json, "parzelle") as? JSONObject
+            ?: json.takeIf { AntwortLeser.feld(it, "gelaende") != null }
+            ?: throw ContentValidator.ValidationException("Feld 'parzelle' fehlt, erhalten: ${AntwortLeser.felder(json)}")
 
         // buildParcel trägt die Parzelle samt Gebäuden/NPCs/Items selbst ein.
         val parcel = ContentValidator.buildParcel(parzellenJson, world, gx, gy)

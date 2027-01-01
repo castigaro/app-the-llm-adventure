@@ -11,8 +11,8 @@ android {
         applicationId = "com.appsonar.thellmadventure"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.4.3"
+        versionCode = 10
+        versionName = "0.4.4"
     }
 
     // Keystore und Passwort kommen aus GitHub-Secrets (siehe CI-Workflow).

@@ -148,8 +148,7 @@ object ContentValidator {
                         if (key in PROP_STATES && z.optBoolean(key, false)) prop.states[key] = true
                     }
                 }
-                p.optJSONObject("enthaeltItem")?.let { itemJson ->
-                    val item = buildItem(itemJson, world) ?: return@let
+                AntwortLeser.item(p.opt("enthaeltItem"), world)?.let { item ->
                     item.holder = Item.holderProp(prop.id)
                     prop.itemId = item.id
                     world.addItem(item)
@@ -338,8 +337,7 @@ object ContentValidator {
                         if (key in PROP_STATES && z.optBoolean(key, false)) prop.states[key] = true
                     }
                 }
-                p.optJSONObject("enthaeltItem")?.let { itemJson ->
-                    val item = buildItem(itemJson, world) ?: return@let
+                AntwortLeser.item(p.opt("enthaeltItem"), world)?.let { item ->
                     item.holder = Item.holderProp(prop.id)
                     prop.itemId = item.id
                     world.addItem(item)
