@@ -103,6 +103,9 @@ class NewGameActivityTest {
         settle()
         while (options().childCount > 0) pick(0)
         assertTrue(isLoading())
+        // The weaving runs on a background thread; wait until the synthesis has really started.
+        val end = System.currentTimeMillis() + 5_000
+        while (calls.get() == 0 && System.currentTimeMillis() < end) Thread.sleep(10)
     }
 
     private fun finishWeaving() {
