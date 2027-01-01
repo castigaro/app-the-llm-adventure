@@ -159,8 +159,12 @@ object PlotEngine {
             val item = plot.bindings[element.id]?.let { world.items[it] } ?: return@forEach
             when {
                 element.id in plot.start -> if (item.holder == Item.HOLDER_CONSUMED) item.holder = Item.HOLDER_INVENTORY
+                // The goal always hides again, wherever it lies, and returns with the finale timing.
+                element.id == plot.finale.goalId -> {
+                    world.propHolding(item.id)?.itemId = null
+                    item.holder = Item.HOLDER_HIDDEN
+                }
                 item.holder !in taken -> Unit
-                element.id == plot.finale.goalId -> item.holder = Item.HOLDER_HIDDEN
                 else -> {
                     world.items.remove(item.id)
                     plot.bindings.remove(element.id)

@@ -167,6 +167,30 @@ class StoryTemplatesTest {
     }
 
     @Test
+    fun `a goal still lying in a chest hides again in a replay`() {
+        val save = DemoWorld.newSave("Mitten im Spiel")
+        val world = save.world
+        val hut = world.rooms.values.first()
+        val cellar = Room(world.nextId("r"), "Keller", 8, 6).also(world::addRoom)
+        val door = Door(Wall.N, 3, targetRoomId = cellar.id, label = "Tür des Leuchtturms").also(hut.doors::add)
+        val goal = Item(world.nextId("i"), "Leuchtstein", holder = Item.HOLDER_INVENTORY).also(world::addItem)
+        val chest = Prop(world.nextId("p"), PropType.KISTE, 2, 2, "Kiste", itemId = goal.id).also(cellar.props::add)
+        goal.holder = Item.holderProp(chest.id)
+        world.story = Story("Das Licht", "…", secretGoal = SecretGoal(GoalType.BESITZE_ITEM, goal.id))
+        world.plot = PlotFixtures.plot().also { plot ->
+            plot.bindings.putAll(mapOf("G1" to goal.id, "L1" to world.doorKey(hut.id, door)))
+            plot.progress.stageIndex = 3
+            plot.progress.opened.add("L1")
+        }
+
+        val created = StoryTemplates.newSaveFrom(StoryTemplates.saveFrom(context, save, "Nochmal"), "Neuer Lauf")
+
+        assertEquals(Item.HOLDER_HIDDEN, created.world.items[goal.id]!!.holder)
+        assertEquals(null, created.world.rooms[cellar.id]!!.props.single { it.id == chest.id }.itemId)
+        assertEquals(goal.id, created.world.plot!!.bindings["G1"])
+    }
+
+    @Test
     fun `templates of an older format cannot be started`() {
         val current = StoryTemplates.saveFrom(context, DemoWorld.newSave("Neu"), "Neu")
         val older = StoryTemplates.saveFrom(context, DemoWorld.newSave("Alt").also { it.version = 3 }, "Alt")
