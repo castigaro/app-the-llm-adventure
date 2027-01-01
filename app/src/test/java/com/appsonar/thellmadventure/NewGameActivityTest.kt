@@ -64,6 +64,10 @@ class NewGameActivityTest {
     @After
     fun teardown() {
         next.countDown()
+        // A weaving still running would finish during the next test and open its game there.
+        val end = System.currentTimeMillis() + 5_000
+        while (StoryWeaver.state.value is StoryWeaver.State.Weaving && System.currentTimeMillis() < end) Thread.sleep(10)
+        StoryWeaver.acknowledge()
         StoryWeaver.synthesis = originalSynthesis
         IntakeDrafter.drafting = originalDrafting
         // Otherwise this screen still observes the StoryWeaver in the next test.
