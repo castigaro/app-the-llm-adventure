@@ -37,6 +37,9 @@ class WorldState {
 
     var story: Story? = null
 
+    /** The fixed plot of the run; null for worlds from before the plot. */
+    var plot: Plot? = null
+
     private val counters = HashMap<String, Int>()
 
     /** Next free short ID for a prefix, e.g. nextId("r") → "r5". */
@@ -109,6 +112,7 @@ class WorldState {
         put("facts", JSONArray().also { arr -> facts.forEach { arr.put(it) } })
         put("mutationCache", JSONObject().also { obj -> mutationCache.forEach { (k, v) -> obj.put(k, v) } })
         put("story", story?.toJson() ?: JSONObject.NULL)
+        put("plot", plot?.toJson() ?: JSONObject.NULL)
         put("outdoor", outdoor?.toJson() ?: JSONObject.NULL)
         put("counters", JSONObject().also { obj -> counters.forEach { (k, v) -> obj.put(k, v) } })
     }
@@ -155,6 +159,7 @@ class WorldState {
                 obj.keys().forEach { key -> world.mutationCache[key] = obj.optString(key) }
             }
             world.story = Story.fromJson(json.optJSONObject("story"))
+            world.plot = Plot.fromJson(json.optJSONObject("plot"))
             world.outdoor = OutdoorMap.fromJson(json.optJSONObject("outdoor"))
             json.optJSONObject("counters")?.let { obj ->
                 obj.keys().forEach { key -> world.counters[key] = obj.optInt(key, 0) }

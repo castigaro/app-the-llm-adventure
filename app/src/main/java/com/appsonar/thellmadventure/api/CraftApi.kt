@@ -2,6 +2,7 @@ package com.appsonar.thellmadventure.api
 
 import android.content.Context
 import com.appsonar.thellmadventure.data.GameSave
+import com.appsonar.thellmadventure.game.PlotEngine
 import com.appsonar.thellmadventure.gen.ContentValidator
 import com.appsonar.thellmadventure.gen.PlayerText
 import com.appsonar.thellmadventure.world.Item
@@ -67,9 +68,9 @@ object CraftApi {
         }.take(200)
 
         if (!success) {
-            // Cache "impossible" as a fixed fact – from now on without an API call.
+            // Cache "impossible" as a recipe – from now on without an API call. No fact:
+            // the digest lists the recipe anyway, and failures are not worth remembering.
             world.recipes.add(Recipe(world.nextId("c"), inputs.map { it.id }.sorted(), null, text))
-            world.addFact("Kombination ${inputs.joinToString("+") { it.id }} → unmöglich")
             return Result(false, text, null)
         }
 
@@ -101,10 +102,11 @@ object CraftApi {
         return Result(true, recipe.text.ifBlank { "Vertraute Teile, vertrautes Ergebnis." }, created)
     }
 
-    /** Consume the ingredients, put the result into the inventory, write a fact. */
+    /** Consume the ingredients, put the result into the inventory, write a fact, tell the plot. */
     private fun applyCraft(save: GameSave, inputs: List<Item>, result: Item) {
         inputs.forEach { it.holder = Item.HOLDER_CONSUMED }
         result.holder = Item.HOLDER_INVENTORY
         save.world.addFact("${result.id} gecraftet aus ${inputs.joinToString("+") { it.id }}")
+        PlotEngine.observe(save, PlotEngine.Observation.Crafted(result.id))
     }
 }

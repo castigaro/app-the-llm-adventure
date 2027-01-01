@@ -1,0 +1,285 @@
+package com.appsonar.thellmadventure.game
+
+import com.appsonar.thellmadventure.data.GameSave
+import com.appsonar.thellmadventure.world.Block
+import com.appsonar.thellmadventure.world.ElementKind
+import com.appsonar.thellmadventure.world.Finale
+import com.appsonar.thellmadventure.world.Hint
+import com.appsonar.thellmadventure.world.IconSpec
+import com.appsonar.thellmadventure.world.Item
+import com.appsonar.thellmadventure.world.Lock
+import com.appsonar.thellmadventure.world.Plot
+import com.appsonar.thellmadventure.world.PlotElement
+import com.appsonar.thellmadventure.world.PlotNotice
+import com.appsonar.thellmadventure.world.Reward
+import com.appsonar.thellmadventure.world.Stage
+import com.appsonar.thellmadventure.world.WorldState
+
+/**
+ * Leads the plot – the game, not the model, decides when a stage is done.
+ * Pure logic without Android: [GameEngine.apply] calls [observe] after every
+ * effect, crafting calls it with the new item. Each call records fulfilled
+ * blocks, opens locks whose opener is complete, completes the current stage
+ * when one of its ways is complete, hands out its rewards and moves on –
+ * repeatedly, since one step can fulfil the next.
+ *
+ * Blocks are fulfilled once and stay fulfilled, also ahead of their stage.
+ * A block matches a world thing by its binding; while an element is unbound
+ * its name is compared (see [PlotNames]) and a match binds it.
+ *
+ * Knowledge: [Observation.Learned] is the entry for a later `wissen:<id>`
+ * effect. Until then a hint source reveals its knowledge when the player
+ * engages it – talks to the figure, handles the object, owns the item – as
+ * long as the hint's stage has been reached.
+ */
+object PlotEngine {
+
+    /** Something the player did that a block or a hint may refer to. */
+    sealed class Observation {
+        /** Item [itemId] was used on prop [targetId] with success. */
+        class Used(val itemId: String, val targetId: String) : Observation()
+
+        /** Item [itemId] was just crafted. */
+        class Crafted(val itemId: String) : Observation()
+
+        /** The player engaged figure or prop [entityId]. */
+        class Met(val entityId: String) : Observation()
+
+        /** The player learned plan knowledge [knowledgeId]. */
+        class Learned(val knowledgeId: String) : Observation()
+    }
+
+    /** A way of the current stage with the fulfilment of each block. */
+    class WayState(val blocks: List<Pair<Block, Boolean>>)
+
+    /** What the digest and a diary need – never more than the current stage. */
+    class View(
+        /** 1-based; stage count + 1 while the finale is open. */
+        val stageNumber: Int,
+        val stageCount: Int,
+        /** null once all stages are done. */
+        val stage: Stage?,
+        val ways: List<WayState>,
+        /** Hints reached so far whose knowledge is still unknown. */
+        val openHints: List<Hint>,
+        val learned: List<PlotElement>,
+        val completed: List<Stage>,
+        val finale: Finale,
+    )
+
+    private const val MAX_ROUNDS = 16
+
+    fun observe(save: GameSave, observation: Observation? = null) {
+        val plot = save.world.plot ?: return
+        val world = save.world
+        when (observation) {
+            is Observation.Used -> {
+                plot.allBlocks().filterIsInstance<Block.Use>().forEach { block ->
+                    if (matchesItem(world, plot, block.itemId, observation.itemId) &&
+                        matchesTarget(world, plot, block.targetId, observation.targetId)
+                    ) {
+                        plot.progress.fulfilled.add(block.key)
+                    }
+                }
+                contact(save, plot, observation.targetId)
+            }
+            is Observation.Crafted -> {
+                plot.allBlocks().filterIsInstance<Block.Craft>().forEach { block ->
+                    val output = plot.recipe(block.recipeId)?.outputId ?: return@forEach
+                    if (matchesItem(world, plot, output, observation.itemId)) plot.progress.fulfilled.add(block.key)
+                }
+            }
+            is Observation.Met -> contact(save, plot, observation.entityId)
+            is Observation.Learned -> learn(save, plot, observation.knowledgeId)
+            null -> Unit
+        }
+        settle(save, plot)
+    }
+
+    /** Messages for the player since the last call. */
+    fun drainNotices(save: GameSave): List<PlotNotice> {
+        val plot = save.world.plot ?: return emptyList()
+        return plot.notices.toList().also { plot.notices.clear() }
+    }
+
+    fun view(save: GameSave): View? {
+        val plot = save.world.plot ?: return null
+        val progress = plot.progress
+        val stage = plot.currentStage()
+        return View(
+            stageNumber = minOf(progress.stageIndex, plot.stages.size) + 1,
+            stageCount = plot.stages.size,
+            stage = stage,
+            ways = stage?.ways?.map { way -> WayState(way.blocks.map { it to (it.key in progress.fulfilled) }) }.orEmpty(),
+            openHints = activeHints(plot).filter { it.knowledgeId !in progress.learned }.distinctBy { it.knowledgeId to it.sourceId },
+            learned = progress.learned.mapNotNull(plot::element),
+            completed = progress.completed.mapNotNull { id -> plot.stages.firstOrNull { it.id == id } },
+            finale = plot.finale,
+        )
+    }
+
+    // ---- Settling ------------------------------------------------------------
+
+    private fun settle(save: GameSave, plot: Plot) {
+        repeat(MAX_ROUNDS) {
+            val before = signature(plot)
+            checkInventory(save, plot)
+            plot.allBlocks().filterIsInstance<Block.Learn>().forEach { block ->
+                if (block.knowledgeId in plot.progress.learned) plot.progress.fulfilled.add(block.key)
+            }
+            plot.locks.filter { it.id !in plot.progress.opened && it.opener.isNotEmpty() }.forEach { lock ->
+                if (lock.opener.all { it.key in plot.progress.fulfilled }) open(save, plot, lock)
+            }
+            completeStage(save, plot)
+            if (signature(plot) == before) return
+        }
+    }
+
+    /** Sets only grow, so their sizes show whether a round changed anything. */
+    private fun signature(plot: Plot): Int = with(plot.progress) {
+        stageIndex + fulfilled.size + learned.size + opened.size + revealed.size + granted.size
+    }
+
+    /** Own blocks and item hint sources are checked against the inventory. */
+    private fun checkInventory(save: GameSave, plot: Plot) {
+        val world = save.world
+        val inventory = world.inventory()
+        plot.allBlocks().filterIsInstance<Block.Own>().forEach { block ->
+            if (inventory.any { matchesItem(world, plot, block.itemId, it.id) }) plot.progress.fulfilled.add(block.key)
+        }
+        activeHints(plot).forEach { hint ->
+            if (hint.knowledgeId in plot.progress.learned) return@forEach
+            if (plot.element(hint.sourceId)?.kind != ElementKind.ITEM) return@forEach
+            if (inventory.any { matchesItem(world, plot, hint.sourceId, it.id) }) learn(save, plot, hint.knowledgeId)
+        }
+    }
+
+    private fun completeStage(save: GameSave, plot: Plot) {
+        val stage = plot.currentStage() ?: return
+        val done = stage.ways.any { way -> way.blocks.all { it.key in plot.progress.fulfilled } }
+        if (!done) return
+        plot.progress.completed.add(stage.id)
+        plot.progress.stageIndex++
+        save.world.addFact("Etappe „${stage.title}“ des roten Fadens erfüllt")
+        plot.notices.add(PlotNotice.StageCompleted(stage.title))
+        stage.rewards.forEach { reward ->
+            when (reward) {
+                is Reward.OpenLock -> plot.lock(reward.targetId)?.let { open(save, plot, it) }
+                is Reward.GiveItem -> grant(save, plot, reward.targetId)
+                is Reward.RevealPlace -> reveal(save, plot, reward.targetId)
+                is Reward.TeachKnowledge -> learn(save, plot, reward.targetId)
+            }
+        }
+    }
+
+    // ---- Effects of the plot ---------------------------------------------------
+
+    private fun open(save: GameSave, plot: Plot, lock: Lock) {
+        if (!plot.progress.opened.add(lock.id)) return
+        save.world.addFact("„${lock.name}“ ist geöffnet")
+        lock.content.forEach { id ->
+            when (plot.element(id)?.kind) {
+                ElementKind.ITEM -> grant(save, plot, id)
+                ElementKind.KNOWLEDGE -> learn(save, plot, id)
+                ElementKind.PLACE -> reveal(save, plot, id)
+                else -> Unit
+            }
+        }
+    }
+
+    /** Hands an item element to the player: the bound world item, or a new one made from the plan. */
+    private fun grant(save: GameSave, plot: Plot, elementId: String) {
+        val element = plot.element(elementId)?.takeIf { it.kind == ElementKind.ITEM } ?: return
+        if (elementId in plot.progress.granted) return
+        val world = save.world
+        val bound = plot.bindings[elementId]?.let { world.items[it] }
+        plot.progress.granted.add(elementId)
+        if (bound?.holder == Item.HOLDER_INVENTORY) return
+        val item = if (bound != null) {
+            world.propHolding(bound.id)?.itemId = null
+            bound.holder = Item.HOLDER_INVENTORY
+            bound
+        } else {
+            Item(
+                id = world.nextId("i"),
+                name = element.name.take(40),
+                description = element.description.take(160),
+                icon = IconSpec.derived(element.name),
+                holder = Item.HOLDER_INVENTORY,
+            ).also {
+                world.addItem(it)
+                plot.bindings[elementId] = it.id
+            }
+        }
+        world.addFact("Spieler erhielt ${item.id} (${item.name}) durch den roten Faden")
+        plot.notices.add(PlotNotice.ItemGranted(item.id))
+    }
+
+    private fun learn(save: GameSave, plot: Plot, knowledgeId: String) {
+        val element = plot.element(knowledgeId)?.takeIf { it.kind == ElementKind.KNOWLEDGE } ?: return
+        if (!plot.progress.learned.add(knowledgeId)) return
+        save.world.addFact("Spieler weiß nun: ${element.name}")
+        plot.notices.add(PlotNotice.KnowledgeLearned(element.name))
+    }
+
+    private fun reveal(save: GameSave, plot: Plot, placeId: String) {
+        val element = plot.element(placeId)?.takeIf { it.kind == ElementKind.PLACE } ?: return
+        if (!plot.progress.revealed.add(placeId)) return
+        save.world.addFact("Der Ort „${element.name}“ ist nun bekannt")
+    }
+
+    /** A hint source the player engaged reveals its knowledge. */
+    private fun contact(save: GameSave, plot: Plot, entityId: String) {
+        activeHints(plot).forEach { hint ->
+            if (hint.knowledgeId !in plot.progress.learned && matchesTarget(save.world, plot, hint.sourceId, entityId)) {
+                learn(save, plot, hint.knowledgeId)
+            }
+        }
+    }
+
+    /** Hints of the stages reached so far (all of them once the finale is open). */
+    private fun activeHints(plot: Plot): List<Hint> =
+        plot.stages.take(plot.progress.stageIndex + 1).flatMap { it.hints }
+
+    // ---- Matching --------------------------------------------------------------
+
+    private fun Plot.allBlocks(): List<Block> =
+        stages.flatMap { stage -> stage.ways.flatMap { it.blocks } } + locks.flatMap { it.opener }
+
+    /**
+     * World item [itemId] realises item element [elementId]: bound to it, a
+     * same-named copy of it (a recipe made twice), or – while unbound – a name
+     * match, which binds it. The goal counts only as its one bound item, so a
+     * namesake never wins in its place.
+     */
+    private fun matchesItem(world: WorldState, plot: Plot, elementId: String, itemId: String): Boolean {
+        val element = plot.element(elementId) ?: return false
+        val item = world.items[itemId] ?: return false
+        val bound = plot.bindings[elementId]
+        if (elementId == plot.finale.goalId) return bound == itemId
+        if (realisesOther(plot, elementId, itemId)) return false
+        if (bound != null) return bound == itemId || PlotNames.normalize(element.name) == PlotNames.normalize(item.name)
+        return PlotNames.matches(element.name, item.name).also { if (it) plot.bindings[elementId] = itemId }
+    }
+
+    /** World thing [worldId] realises element or lock [planId]; a name match binds it. */
+    private fun matchesTarget(world: WorldState, plot: Plot, planId: String, worldId: String): Boolean {
+        val bound = plot.bindings[planId]
+        if (bound != null) return bound == worldId
+        if (plot.element(planId)?.kind == ElementKind.ITEM) return matchesItem(world, plot, planId, worldId)
+        if (realisesOther(plot, planId, worldId)) return false
+        val name = plot.element(planId)?.name ?: plot.lock(planId)?.name ?: return false
+        return PlotNames.matches(name, worldName(world, worldId)).also { if (it) plot.bindings[planId] = worldId }
+    }
+
+    /** One world thing realises one element only. */
+    private fun realisesOther(plot: Plot, planId: String, worldId: String): Boolean =
+        plot.bindings.any { (id, bound) -> bound == worldId && id != planId }
+
+    private fun worldName(world: WorldState, id: String): String? =
+        world.items[id]?.name
+            ?: world.npcs[id]?.name
+            ?: world.allProps().firstOrNull { it.id == id }?.name
+            ?: world.outdoor?.buildings?.get(id)?.name
+            ?: world.placeName(id)
+}

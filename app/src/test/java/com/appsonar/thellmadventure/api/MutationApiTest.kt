@@ -5,6 +5,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.appsonar.common.llm.ProviderSettings
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.Effect
+import com.appsonar.thellmadventure.game.GameEngine
+import com.appsonar.thellmadventure.world.ElementKind
+import com.appsonar.thellmadventure.world.Hint
+import com.appsonar.thellmadventure.world.Plot
+import com.appsonar.thellmadventure.world.PlotElement
+import com.appsonar.thellmadventure.world.PlotFixtures
+import com.appsonar.thellmadventure.world.Stage
 import com.appsonar.thellmadventure.world.Prop
 import com.appsonar.thellmadventure.world.PropType
 import com.appsonar.thellmadventure.world.Room
@@ -83,9 +90,63 @@ class MutationApiTest {
         val res = MutationApi.interact(context, save, room.id, prop, withItem = null)
 
         assertTrue(res.success)
-        assertEquals(2, res.effects.size)
+        assertEquals(2, res.effects.filterNot { it is Effect.Contact }.size)
         assertTrue(res.effects.any { it is Effect.SetPropState })
         assertTrue(res.effects.any { it is Effect.AddFact })
+        // The plot learns that the prop was handled.
+        assertTrue(res.effects.any { it is Effect.Contact && it.entityId == prop.id })
+    }
+
+    @Test
+    fun `a cached interaction still lets a later hint source speak`() {
+        val (save, room, prop) = saveWithProp()
+        val base = PlotFixtures.plot()
+        // The chest reveals the signal, but only from stage 2 on.
+        val stages = base.stages.mapIndexed { i, s ->
+            Stage(s.id, s.title, s.goal, s.ways, s.rewards, if (i == 1) listOf(Hint("W1", "X2")) else emptyList())
+        }
+        save.world.plot = Plot(
+            base.elements + PlotElement("X2", ElementKind.OBJECT, "Kiste", "Eine alte Kiste."),
+            base.locks, base.recipes, stages, base.secrets, base.finale, base.start,
+        )
+        server.enqueue(anthropic(response(true)))
+
+        GameEngine.apply(save, MutationApi.interact(context, save, room.id, prop, withItem = null).effects)
+        assertFalse("W1" in save.world.plot!!.progress.learned)
+
+        save.world.plot!!.progress.stageIndex = 1
+        val again = MutationApi.interact(context, save, room.id, prop, withItem = null)
+        GameEngine.apply(save, again.effects)
+
+        assertTrue(again.cached)
+        assertEquals(1, server.requestCount)
+        assertTrue("W1" in save.world.plot!!.progress.learned)
+    }
+
+    @Test
+    fun `a failed interaction leaves no fact behind`() {
+        val (save, room, prop) = saveWithProp()
+        server.enqueue(anthropic(response(false, "fakt:Die Kiste bleibt zu.", "zustand:${prop.id}.kaputt=an")))
+        val factsBefore = save.world.facts.size
+
+        val res = MutationApi.interact(context, save, room.id, prop, withItem = null)
+
+        assertFalse(res.success)
+        assertTrue(res.effects.none { it is Effect.AddFact || it is Effect.Contact })
+        assertEquals(factsBefore, save.world.facts.size)
+    }
+
+    @Test
+    fun `a successful use with an item is reported to the plot`() {
+        val (save, room, prop) = saveWithProp()
+        val key = com.appsonar.thellmadventure.world.Item(save.world.nextId("i"), "Schlüssel")
+        save.world.addItem(key)
+        server.enqueue(anthropic(response(true)))
+
+        val res = MutationApi.interact(context, save, room.id, prop, withItem = key)
+
+        val use = res.effects.filterIsInstance<Effect.UseItemOn>().single()
+        assertEquals(key.id to prop.id, use.itemId to use.targetId)
     }
 
     @Test
@@ -100,7 +161,8 @@ class MutationApiTest {
         val second = MutationApi.interact(context, save, room.id, prop, withItem = null)
         assertTrue(second.cached)
         assertTrue(second.success)
-        assertTrue(second.effects.isEmpty()) // do not apply manifested effects again
+        // Manifested effects are not applied again, only the observation for the plot.
+        assertTrue(second.effects.single() is Effect.Contact)
         assertEquals(1, server.requestCount)
     }
 

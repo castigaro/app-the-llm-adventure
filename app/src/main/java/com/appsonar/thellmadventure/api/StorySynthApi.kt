@@ -2,17 +2,26 @@ package com.appsonar.thellmadventure.api
 
 import android.content.Context
 import android.util.Log
+import com.appsonar.common.llm.LlmRequestParams
 import com.appsonar.thellmadventure.data.GameSave
-import com.appsonar.thellmadventure.gen.ResponseReader
+import com.appsonar.thellmadventure.game.MinimalPlot
+import com.appsonar.thellmadventure.game.PlotEngine
+import com.appsonar.thellmadventure.game.PlotNames
+import com.appsonar.thellmadventure.game.PlotValidator
 import com.appsonar.thellmadventure.gen.ContentValidator
+import com.appsonar.thellmadventure.gen.PlotReader
+import com.appsonar.thellmadventure.gen.ResponseReader
 import com.appsonar.thellmadventure.world.Building
 import com.appsonar.thellmadventure.world.BuildingStyle
+import com.appsonar.thellmadventure.world.ElementKind
 import com.appsonar.thellmadventure.world.Frame
 import com.appsonar.thellmadventure.world.GoalType
+import com.appsonar.thellmadventure.world.IconSpec
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Limits
 import com.appsonar.thellmadventure.world.OutdoorMap
 import com.appsonar.thellmadventure.world.Parcel
+import com.appsonar.thellmadventure.world.Plot
 import com.appsonar.thellmadventure.world.SecretGoal
 import com.appsonar.thellmadventure.world.Story
 import com.appsonar.thellmadventure.world.Terrain
@@ -20,77 +29,141 @@ import com.appsonar.thellmadventure.world.WorldState
 import org.json.JSONObject
 
 /**
- * The story synthesis at game start: ONE call turns the base story + hidden
- * intake answers into a new story – title, premise, secret goal item,
- * player appearance, starting inventory and the starting area (the first
- * outdoor parcel with at least one building). The story is then fixed for
- * the whole session.
+ * The story synthesis at game start: ONE call turns the base story + the
+ * intake answers into a new story – title, premise, the plot ("roter
+ * Faden"), secret goal item, player appearance, starting inventory and the
+ * starting area (the first outdoor parcel with at least one building). Story
+ * and plot are then fixed for the whole session.
  *
- * The goal item is first held as "versteckt" (hidden) and only placed in the
- * world by a later generation (Parcel-/RoomGenApi) – this keeps the goal
- * machine-checkable without it lying in the starting area.
+ * The plot is proven solvable by the [PlotValidator]. If the answer or its
+ * plot is unusable, the model is asked once more with the reasons; a story
+ * whose plot still fails plays with the [MinimalPlot] around its goal item.
+ *
+ * The goal item is the finale's goal element. It is first held as
+ * "versteckt" (hidden) and only placed in the world by a later generation
+ * (Parcel-/RoomGenApi) – this keeps the goal machine-checkable without it
+ * lying in the starting area. The goal type stays [GoalType.BESITZE_ITEM]
+ * until places are built for the plot and a finale target can be bound.
  */
 object StorySynthApi {
 
-    fun synthesize(context: Context, base: Frame.BaseStory, tags: List<String>): GameSave {
+    fun synthesize(context: Context, base: Frame.BaseStory, answers: List<Frame.IntakeAnswer>): GameSave {
+        val tier = PlannerTier.of(LlmClient.activeModel(context))
         val system = buildString {
             appendLine(
                 "Du bist der Spielleiter eines deutschsprachigen, prozeduralen Adventures. " +
-                    "Du erschaffst eine neue Geschichte aus einer Basis-Story und den Neigungen " +
-                    "des Spielers. Antworte NUR mit einem JSON-Objekt nach dem vereinbarten Schema, " +
+                    "Du erschaffst eine neue Geschichte aus einer Basis-Story und den Antworten " +
+                    "des Spielers und spinnst dazu den roten Faden der ganzen Partie: einen festen, " +
+                    "lösbaren Plan. Antworte NUR mit einem JSON-Objekt nach dem vereinbarten Schema, " +
                     "ohne Erklärtext."
             )
             appendLine(Frame.catalogText())
         }
         val user = buildString {
-            appendLine("BASIS-STORY: ${base.title} — ${base.settingCard}")
+            appendLine("BASIS-STORY: ${base.title} – ${base.settingCard}")
             appendLine("MOTIV-SUBSET (mische 1-2 davon ein): ${base.motifs.joinToString("; ")}")
-            appendLine("NEIGUNGEN DES SPIELERS (aus verdeckten Fragen): ${tags.joinToString(", ")}")
+            appendLine("ANTWORTEN DES SPIELERS (aus verdeckten Fragen; jede Richtung soll im roten Faden spürbar werden):")
+            answers.forEach { appendLine("- Frage: „${it.question}“ Antwort: „${it.answer}“ Richtung: ${it.direction}") }
             appendLine()
             appendLine("Erschaffe:")
             appendLine("- titel: klingender Titel der neuen Geschichte")
-            appendLine("- praemisse: 2-4 Sätze roter Faden")
+            appendLine("- praemisse: 2-4 Sätze, worum es geht")
             appendLine("- ton: 1-3 Wörter Stimmung")
-            appendLine("- zielItem: das geheime Zielobjekt (wird später in der Welt versteckt; Spieler gewinnt, wenn er es besitzt)")
+            appendLine("- plan: der rote Faden, Regeln unten")
+            appendLine(
+                "- zielItem: das geheime Zielobjekt = das Element aus plan.finale.ziel, gleicher Name " +
+                    "(wird später in der Welt versteckt; der Spieler gewinnt, wenn er es besitzt)"
+            )
             appendLine("- zielUmschreibung: 1 Satz, warum dieses Objekt das Ziel ist")
             appendLine("- spielerAussehen: Aussehen der Spielfigur aus dem Katalog")
-            appendLine("- startInventar: 0-2 Gegenstände, die der Spieler zu Beginn trägt")
+            appendLine("- startInventar: 0-2 Gegenstände, die der Spieler zu Beginn trägt – die Gegenstände aus plan.start, gleiche Namen")
             appendLine(
                 "- startgebiet: die erste Außenparzelle (gelaende = ${Limits.PARCEL} Zeilen à " +
                     "${Limits.PARCEL} Zeichen: g Gras, w Weg, s Sand, e Erde, b Blumen, ~ Wasser, f Fels; " +
                     "Zeile 1 = Nordkante). Setze 1-${Limits.MAX_BUILDINGS} Gebäude (Grundriss 2-3 × 2-3, " +
-                    "Tür an der Südseite) — ihr Inneres entsteht erst beim Betreten."
+                    "Tür an der Südseite) – ihr Inneres entsteht erst beim Betreten."
             )
-            append("Kacheln (tx,ty) sind lokal und beginnen bei 0. Alles auf Deutsch.")
+            appendLine("Kacheln (tx,ty) sind lokal und beginnen bei 0. Alles auf Deutsch.")
+            appendLine()
+            append(planRules(tier))
         }
 
         val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, user))
-        // 8192: the starting area (12 terrain rows, buildings, props) is the
-        // largest single answer of the game – 4096 would be tight.
         val schema = Schemas.storySynthesis()
-        val raw = LlmClient.chat(context, system, turns, maxTokens = 8192, schema = schema)
-        val error = try {
-            return build(LlmClient.extractJson(raw), base)
-        } catch (e: Exception) {
-            e
-        }
-        // One retry with error feedback.
-        Log.w(TAG, "Erste Story-Antwort unbrauchbar (${error.message})")
+        val raw = LlmClient.chat(context, system, turns, MAX_TOKENS, schema, LlmRequestParams.Effort.HIGH)
+        val first = runCatching { build(LlmClient.extractJson(raw), base) }
+        first.getOrNull()?.takeIf { it.plotErrors.isEmpty() }?.let { return it.save }
+
+        // One retry with error feedback: the reason of the unusable story or the findings on the plot.
+        val feedback = first.exceptionOrNull()?.let { "Deine Antwort war ungültig (${it.message})." }
+            ?: "Dein Plan (plan) ist so nicht lösbar: ${first.getOrThrow().plotErrors.take(MAX_FEEDBACK).joinToString("; ")}."
+        Log.w(TAG, "Erste Story-Antwort unbrauchbar: $feedback")
         val retryTurns = turns +
             LlmClient.Turn(LlmClient.Turn.ROLE_ASSISTANT, raw) +
             LlmClient.Turn(
                 LlmClient.Turn.ROLE_USER,
-                "Deine Antwort war ungültig (${error.message}). Antworte erneut, exakt nach Schema, nur JSON.",
+                "$feedback Antworte erneut mit der vollständigen Antwort, exakt nach Schema, nur JSON.",
             )
-        return try {
-            val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 8192, schema = schema)
+        val second = runCatching {
+            val raw2 = LlmClient.chat(context, system, retryTurns, MAX_TOKENS, schema, LlmRequestParams.Effort.HIGH)
             build(LlmClient.extractJson(raw2), base, goalFallback = true)
-        } catch (e: Exception) {
-            // Both answers are paid for: if the first one only lacked the goal,
-            // it plays with a substitute – better than no story at all.
-            runCatching { build(LlmClient.extractJson(raw), base, goalFallback = true) }.getOrNull()
-                ?: throw withSchemaHint(context, schema, e)
         }
+        // Both answers are paid for: a usable story beats no story, its plot is already valid or minimal.
+        (second.getOrNull() ?: first.getOrNull())?.let { built ->
+            if (built.plotErrors.isNotEmpty()) {
+                Log.e(TAG, "Plan auch im zweiten Versuch unlösbar, Minimalplan: ${built.plotErrors.joinToString("; ").take(400)}")
+            }
+            return built.save
+        }
+        // If the first answer only lacked the goal, it plays with a substitute.
+        runCatching { build(LlmClient.extractJson(raw), base, goalFallback = true) }.getOrNull()?.let { return it.save }
+        val error = second.exceptionOrNull() as? Exception ?: IllegalStateException(second.exceptionOrNull())
+        throw withSchemaHint(context, schema, error)
+    }
+
+    /** The rules for the plan in the prompt, scoped by the planner tier. */
+    internal fun planRules(tier: PlannerTier): String = buildString {
+        appendLine("PLAN (der rote Faden; er steht danach fest, das Spiel führt ihn und prüft ihn auf Lösbarkeit):")
+        appendLine(
+            "- elemente: jede Rolle der Geschichte einmal, mit eindeutiger id und eindeutigem name (höchstens 40 Zeichen). " +
+                "art: gegenstand (rolle: ziel, schluessel, werkzeug, zutat oder kram), figur (kennt etwas, hilft oder hindert), " +
+                "wissen (beschreibung = was man erfährt), ort (ein Gebiet oder Raum), objekt (ein Ding in der Welt, an dem man " +
+                "etwas benutzt); rolle nur bei Gegenständen, sonst leer. Elemente sind Rollen, keine festen Orte – die Welt " +
+                "platziert sie später passend. IDs: G1… Gegenstände, F1… Figuren, W1… Wissen, O1… Orte, X1… Objekte, " +
+                "L1… Schlösser, R1… Rezepte, H1… Geheimnisse."
+        )
+        appendLine(
+            "- etappen: genau ${tier.stages}, nacheinander zu lösen. titel: 2-4 Wörter. ziel: 1 Satz als Hinweis, ohne die " +
+                "Lösung zu verraten. wege: 1-${tier.maxWays} verschiedene Lösungswege, jeder eine Liste von Bausteinen, die " +
+                "alle nötig sind: \"besitze:G1\", \"benutze:G1@X1\" (Gegenstand an einem Objekt oder Schloss), " +
+                "\"erfahre:W1\", \"werke:R1\". belohnung: \"oeffne:L1\", \"gib:G2\", \"enthuelle:O1\", \"erfahre:W2\". " +
+                "hinweise: {wissen, quelle} – welche Figur, welches Objekt oder welcher Gegenstand das Wissen verrät " +
+                "(ab dieser Etappe)."
+        )
+        appendLine(
+            "- schloesser: art gebaeude, tuer oder behaelter; oeffner: Bausteine wie oben (bevorzugt ein gefundener oder " +
+                "gebauter Schlüssel, ein Werkzeug am Schloss oder Wissen); inhalt: nie leer – Gegenstände, Wissen oder Orte dahinter."
+        )
+        appendLine(
+            "- rezepte: genau 2 verschiedene zutaten → 1 ergebnis (ein Gegenstand, der ein Rätsel löst); werkzeug: ein " +
+                "Gegenstand, der dafür nötig ist und erhalten bleibt, sonst null."
+        )
+        appendLine(
+            "- geheimnisse: 1-${PlotValidator.MAX_SECRETS} optionale Nebenrätsel mit eigenem Schloss (schloss = dessen id), " +
+                "fürs Finale nicht nötig; ihr Lohn ist der Schlossinhalt (Hintergrundwissen, seltener Gegenstand, Abkürzung)."
+        )
+        appendLine(
+            "- finale: ziel = id des Zielgegenstands (rolle ziel, dasselbe Ding wie zielItem), handlung = die letzte " +
+                "Handlung in 1 Satz, zielObjekt = id eines Objekts, an dem das Ziel benutzt wird, oder null."
+        )
+        appendLine("- start: ids der Elemente, die der Spieler von Beginn an hat oder weiß.")
+        append(
+            "LÖSBARKEIT: Jede Etappe muss aus Start, frei in der Welt liegenden Elementen und den Belohnungen früherer " +
+                "Etappen lösbar sein. Was in einem Schloss liegt, eine Belohnung oder ein Rezeptergebnis ist, gibt es erst " +
+                "danach. Wissen braucht immer eine Quelle (Hinweis, Belohnung, Schlossinhalt oder Start). Nichts " +
+                "Verschlossenes ist leer oder unöffenbar. Nutze die Bausteine abwechslungsreich; geschicktes Kombinieren " +
+                "(werke) ist erwünscht."
+        )
     }
 
     /** Adds the reason to content errors if the request was made without an enforced schema. */
@@ -100,11 +173,15 @@ object StorySynthApi {
         return ContentValidator.ValidationException("${error.message}; Schema abgelehnt: ${reason.take(120)}")
     }
 
+    /** A built world; with [plotErrors] it plays with the minimal plot instead of the answer's. */
+    private class Built(val save: GameSave, val plotErrors: List<String>)
+
     /**
      * Builds the world from the answer. [goalFallback] = true invents a missing
-     * goal item instead of discarding the answer.
+     * goal item instead of discarding the answer. Story errors throw; plot
+     * errors are returned, the world then carries the [MinimalPlot].
      */
-    private fun build(response: JSONObject, base: Frame.BaseStory, goalFallback: Boolean = false): GameSave {
+    private fun build(response: JSONObject, base: Frame.BaseStory, goalFallback: Boolean = false): Built {
         val json = ResponseReader.unwrap(response, "startgebiet")
         val areaJson = ResponseReader.field(json, "startgebiet") as? JSONObject
             ?: throw ContentValidator.ValidationException(
@@ -156,7 +233,7 @@ object StorySynthApi {
         // Start position: a free, walkable tile near the parcel centre
         val startTile = findStartTile(world, start)
 
-        return GameSave(
+        val save = GameSave(
             name = title,
             world = world,
             roomId = GameSave.PLACE_OUTDOORS,
@@ -164,7 +241,54 @@ object StorySynthApi {
             pty = startTile.second,
             playerLook = ContentValidator.buildLook(json.optJSONObject("spielerAussehen")),
         )
+
+        val (plot, plotErrors) = readPlot(json, goalItem)
+        attach(save, plot ?: MinimalPlot.build(goalItem.name, goalItem.description), goalItem)
+        return Built(save, plotErrors)
     }
+
+    /** The plot of the answer if it is valid, otherwise null and the reasons. */
+    private fun readPlot(json: JSONObject, goalItem: Item): Pair<Plot?, List<String>> {
+        val plotJson = ResponseReader.field(json, "plan", "roterFaden") as? JSONObject
+            ?: return null to listOf("Feld 'plan' fehlt, erhalten: ${ResponseReader.fields(json)}")
+        val read = PlotReader.read(plotJson)
+        val plot = read.plot ?: return null to read.errors
+        // The goal element IS the goal item: same name, one thing in the world.
+        plot.element(plot.finale.goalId)?.takeIf { it.kind == ElementKind.ITEM }?.let { goal ->
+            goal.name = goalItem.name
+            if (goalItem.description.isNotBlank()) goal.description = goalItem.description
+        }
+        val errors = read.errors + PlotValidator.validate(plot)
+        return (if (errors.isEmpty()) plot else null) to errors
+    }
+
+    /** Binds goal and start elements and gives the world its plot. */
+    private fun attach(save: GameSave, plot: Plot, goalItem: Item) {
+        val world = save.world
+        plot.bindings[plot.finale.goalId] = goalItem.id
+        plot.start.filter { it != plot.finale.goalId }.mapNotNull(plot::element).forEach { element ->
+            when (element.kind) {
+                ElementKind.ITEM -> {
+                    val carried = world.inventory().firstOrNull {
+                        it.id !in plot.bindings.values && PlotNames.matches(element.name, it.name)
+                    } ?: Item(
+                        id = world.nextId("i"),
+                        name = element.name.take(40),
+                        description = element.description.take(160),
+                        icon = IconSpec.derived(element.name),
+                        holder = Item.HOLDER_INVENTORY,
+                    ).also(world::addItem)
+                    plot.bindings[element.id] = carried.id
+                }
+                ElementKind.KNOWLEDGE -> plot.progress.learned.add(element.id)
+                else -> Unit
+            }
+        }
+        world.plot = plot
+        PlotEngine.observe(save)
+        PlotEngine.drainNotices(save)
+    }
+
 
     /** Emergency hut in case the AI placed no buildings (central, with a margin). */
     private fun createFallbackHut(world: WorldState, parcel: Parcel) {
@@ -213,6 +337,12 @@ object StorySynthApi {
     }
 
     private const val TAG = "LlmAdventure"
+
+    /** Story, start area and plot: the largest single answer of the game. */
+    private const val MAX_TOKENS = 12288
+
+    /** Plot findings sent back to the model at most. */
+    private const val MAX_FEEDBACK = 12
 
     /** Goal item in case the AI names none even when asked again ("name: description"). */
     private const val FALLBACK_GOAL = "Das verschollene Kleinod: Niemand weiß, wie es aussieht. Du wirst es erkennen."

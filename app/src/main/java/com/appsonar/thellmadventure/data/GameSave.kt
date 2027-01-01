@@ -52,7 +52,7 @@ class GameSave(
     var finished: Boolean = false,
     // One-time hint as soon as the world gets large (requests grow with it).
     var growthHintShown: Boolean = false,
-    /** Save format; saves < [VERSION] date from before the outdoor world. */
+    /** Save format; saves < [VERSION] are shown as the old format and cannot be continued. */
     var version: Int = VERSION,
 ) {
 
@@ -102,8 +102,8 @@ class GameSave(
     }
 
     companion object {
-        /** Current format. 1 = rooms only (before the outdoor world), 2 = outdoor map. */
-        const val VERSION = 2
+        /** Current format. 1 = rooms only, 2 = outdoor map, 3 = plot ("roter Faden"). */
+        const val VERSION = 3
 
         /** roomId value when the player stands on the outdoor map. */
         const val PLACE_OUTDOORS = "draussen"

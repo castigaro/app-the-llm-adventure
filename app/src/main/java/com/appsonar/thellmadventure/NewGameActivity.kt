@@ -12,26 +12,33 @@ import com.appsonar.thellmadventure.audio.Speaker
 import com.appsonar.thellmadventure.data.SaveStore
 import com.appsonar.thellmadventure.data.StoryTemplates
 import com.appsonar.thellmadventure.databinding.ActivityNewGameBinding
+import com.appsonar.thellmadventure.background.IntakeDrafter
 import com.appsonar.thellmadventure.background.StoryWeaver
 import com.appsonar.thellmadventure.world.Frame
 import kotlinx.coroutines.launch
 
 /**
- * The way into a new world: pick a base story → a few hidden questions
- * (disguised as in-fiction moments) → from them the AI weaves a story with a
- * secret goal. The questions configure the story without it looking like
- * configuration.
+ * The way into a new world: pick a base story → the AI writes a few hidden
+ * questions (disguised as in-fiction moments) → from the answers it weaves a
+ * story with a fixed plot and a secret goal. The questions configure the
+ * story without it looking like configuration.
  *
- * The weaving happens in [StoryWeaver], not here: the screen only shows its
- * state and may be rotated, minimized or recreated at any time.
+ * Questions and weaving happen in [IntakeDrafter] and [StoryWeaver], not
+ * here: the screen only shows their state and may be rotated, minimized or
+ * recreated at any time; questions and answers live in the saved state.
  */
 class NewGameActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityNewGameBinding
     private var baseStory: Frame.BaseStory? = null
     private lateinit var speaker: Speaker
-    private val tags = mutableListOf<String>()
-    private var questionIndex = 0
+
+    /** The questions of this run; null while they are still being written. */
+    private var questions: List<Frame.IntakeQuestion>? = null
+    private val answers = mutableListOf<Frame.IntakeAnswer>()
+
+    /** All questions are answered – the weaving was started or is due. */
+    private var answered = false
     private var retryDialog: AlertDialog? = null
 
     /** Start of the running weaving (0 = none) – finds the world again after a process restart. */
@@ -47,11 +54,19 @@ class NewGameActivity : AppCompatActivity() {
 
         // Freshly opened: an old result that was never picked up no longer counts
         // (the world is in the list as a save).
-        if (savedInstanceState == null) StoryWeaver.acknowledge() else restore(savedInstanceState)
+        if (savedInstanceState == null) {
+            StoryWeaver.acknowledge()
+            IntakeDrafter.acknowledge()
+        } else {
+            restore(savedInstanceState)
+        }
         if (StoryWeaver.state.value == StoryWeaver.State.Idle) showStep()
 
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) { StoryWeaver.state.collect(::showState) }
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { StoryWeaver.state.collect(::showState) }
+                launch { IntakeDrafter.state.collect(::showDraft) }
+            }
         }
     }
 
@@ -64,16 +79,18 @@ class NewGameActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_BASE, baseStory?.id)
-        outState.putStringArrayList(STATE_TAGS, ArrayList(tags))
-        outState.putInt(STATE_QUESTION, questionIndex)
+        outState.putString(STATE_QUESTIONS, questions?.let(Frame.IntakeQuestion::listToJson))
+        outState.putString(STATE_ANSWERS, Frame.IntakeAnswer.listToJson(answers))
+        outState.putBoolean(STATE_ANSWERED, answered)
         outState.putLong(STATE_WEAVING_SINCE, weavingSince)
     }
 
     private fun restore(state: Bundle) {
         val id = state.getString(STATE_BASE)
         baseStory = Frame.BASE_STORIES.firstOrNull { it.id == id }
-        tags.addAll(state.getStringArrayList(STATE_TAGS).orEmpty())
-        questionIndex = state.getInt(STATE_QUESTION)
+        questions = Frame.IntakeQuestion.listFromJson(state.getString(STATE_QUESTIONS))
+        answers.addAll(Frame.IntakeAnswer.listFromJson(state.getString(STATE_ANSWERS)))
+        answered = state.getBoolean(STATE_ANSWERED)
         weavingSince = state.getLong(STATE_WEAVING_SINCE)
     }
 
@@ -82,7 +99,7 @@ class NewGameActivity : AppCompatActivity() {
         val story = baseStory
         when {
             story == null -> showStoryPicker()
-            questionIndex < story.intake.size -> showNextQuestion()
+            !answered -> showNextQuestion()
             else -> {
                 // Android killed the app while weaving. Maybe the world was already done.
                 val done = SaveStore.getAll(this)
@@ -104,9 +121,11 @@ class NewGameActivity : AppCompatActivity() {
 
     private fun showStoryPicker() {
         baseStory = null
-        questionIndex = 0
-        tags.clear()
+        questions = null
+        answers.clear()
+        answered = false
         weavingSince = 0L
+        IntakeDrafter.acknowledge()
         binding.questionText.text = getString(R.string.newgame_pick_title)
         binding.optionContainer.removeAllViews()
         Frame.BASE_STORIES.forEach { story ->
@@ -152,21 +171,45 @@ class NewGameActivity : AppCompatActivity() {
 
     private fun showNextQuestion() {
         val story = baseStory ?: return showStoryPicker()
-        if (questionIndex >= story.intake.size) {
+        val all = questions ?: return askForQuestions(story)
+        if (answers.size >= all.size) {
+            answered = true
             synthesize()
             return
         }
-        val question = story.intake[questionIndex]
+        val question = all[answers.size]
+        setLoading(false, "")
         binding.questionText.text = question.text
         speaker.speak(this, question.text)
         binding.optionContainer.removeAllViews()
         question.options.forEach { option ->
             addOption(option.label) {
-                tags.add(option.tag)
-                questionIndex++
+                answers.add(Frame.IntakeAnswer.of(question, option))
                 showNextQuestion()
             }
         }
+    }
+
+    /** The AI writes the questions; a finished draft for this story is taken over. */
+    private fun askForQuestions(story: Frame.BaseStory) {
+        val draft = IntakeDrafter.state.value
+        if (draft is IntakeDrafter.State.Ready && draft.baseId == story.id) return takeQuestions(draft.questions)
+        binding.questionText.text = getString(R.string.newgame_asking)
+        binding.optionContainer.removeAllViews()
+        setLoading(true, getString(R.string.newgame_asking_flavor))
+        IntakeDrafter.start(this, story)
+    }
+
+    private fun showDraft(state: IntakeDrafter.State) {
+        if (state !is IntakeDrafter.State.Ready) return
+        if (baseStory?.id != state.baseId || questions != null) return
+        takeQuestions(state.questions)
+    }
+
+    private fun takeQuestions(drafted: List<Frame.IntakeQuestion>) {
+        questions = drafted
+        IntakeDrafter.acknowledge()
+        showNextQuestion()
     }
 
     private fun addOption(label: String, onClick: () -> Unit) {
@@ -191,7 +234,7 @@ class NewGameActivity : AppCompatActivity() {
         val story = baseStory ?: return showStoryPicker()
         weavingSince = System.currentTimeMillis()
         speaker.speak(this, getString(R.string.newgame_weaving))
-        StoryWeaver.start(this, StoryWeaver.Job(story, tags.toList()))
+        StoryWeaver.start(this, StoryWeaver.Job(story, answers.toList()))
     }
 
     private fun showState(state: StoryWeaver.State) {
@@ -235,9 +278,9 @@ class NewGameActivity : AppCompatActivity() {
     /** The job may come from an earlier screen that has since been left. */
     private fun adopt(job: StoryWeaver.Job) {
         baseStory = job.base
-        tags.clear()
-        tags.addAll(job.tags)
-        questionIndex = job.base.intake.size
+        answers.clear()
+        answers.addAll(job.answers)
+        answered = true
     }
 
     private fun showRetry(message: String) {
@@ -265,9 +308,10 @@ class NewGameActivity : AppCompatActivity() {
     }
 
     private companion object {
-        const val STATE_BASE = "basis"
-        const val STATE_TAGS = "tags"
-        const val STATE_QUESTION = "frage"
-        const val STATE_WEAVING_SINCE = "webtSeit"
+        const val STATE_BASE = "base"
+        const val STATE_QUESTIONS = "questions"
+        const val STATE_ANSWERS = "answers"
+        const val STATE_ANSWERED = "answered"
+        const val STATE_WEAVING_SINCE = "weavingSince"
     }
 }

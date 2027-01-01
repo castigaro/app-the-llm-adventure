@@ -24,7 +24,10 @@ import java.util.concurrent.atomic.AtomicInteger
 class StoryWeaverTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
-    private val job = StoryWeaver.Job(Frame.baseStory("mondstation"), listOf("still"))
+    private val job = StoryWeaver.Job(
+        Frame.baseStory("mondstation"),
+        listOf(Frame.IntakeAnswer("Was fühlst du?", "still", "Die Geschichte bleibt ruhig.")),
+    )
     private val original = StoryWeaver.synthesis
 
     @Before
@@ -44,7 +47,7 @@ class StoryWeaverTest {
 
     @Test
     fun `finished world is already available as a save game`() {
-        StoryWeaver.synthesis = { _, a -> DemoWorld.newSave(a.tags.single()) }
+        StoryWeaver.synthesis = { _, a -> DemoWorld.newSave(a.answers.single().answer) }
 
         StoryWeaver.start(context, job)
         val done = awaitState { it is State.Done } as State.Done

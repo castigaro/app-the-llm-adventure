@@ -9,7 +9,8 @@ import com.appsonar.thellmadventure.world.Wall
  * Everything that changes the world state runs as an [Effect] through this
  * deterministic engine – AI responses, too, may only trigger filtered effects
  * (whitelist pattern from Kap-Krakenzahn). Every change leaves
- * a fact in the world memory.
+ * a fact in the world memory. After each effect the [PlotEngine] checks the
+ * plot; observations ([Effect.UseItemOn], [Effect.Contact]) exist only for it.
  */
 sealed class Effect {
 
@@ -33,6 +34,12 @@ sealed class Effect {
 
     /** Free-form fact into the world memory. */
     class AddFact(val text: String) : Effect()
+
+    /** Observation: item [itemId] was used on [targetId] with success; changes nothing itself. */
+    class UseItemOn(val itemId: String, val targetId: String) : Effect()
+
+    /** Observation: the player engaged figure or prop [entityId]; changes nothing itself. */
+    class Contact(val entityId: String) : Effect()
 
     /** The secret goal is reached – end of the game. */
     object EndGame : Effect()
@@ -96,11 +103,19 @@ object GameEngine {
                     world.addFact("Fähigkeit ${skill.id} (${skill.name}) erlangt")
                 }
                 is Effect.AddFact -> world.addFact(effect.text)
+                is Effect.UseItemOn, is Effect.Contact -> Unit
                 is Effect.EndGame -> {
                     save.finished = true
                     world.addFact("Das geheime Ziel wurde erreicht")
                 }
             }
+            PlotEngine.observe(save, observationOf(effect))
         }
+    }
+
+    private fun observationOf(effect: Effect): PlotEngine.Observation? = when (effect) {
+        is Effect.UseItemOn -> PlotEngine.Observation.Used(effect.itemId, effect.targetId)
+        is Effect.Contact -> PlotEngine.Observation.Met(effect.entityId)
+        else -> null
     }
 }

@@ -51,7 +51,9 @@
     <string name="newgame_title">Neue Welt</string>
     <string name="newgame_pick_title">Wo beginnt deine Geschichte?</string>
     <string name="newgame_weaving">Die Geschichte wird gewebt …</string>
-    <string name="newgame_weaving_flavor">Aus deinen Antworten entsteht eine Welt mit einem geheimen Ziel …</string>
+    <string name="newgame_weaving_flavor">Aus deinen Antworten entsteht eine Welt mit einem roten Faden und einem geheimen Ziel. Das kann ein paar Minuten dauern …</string>
+    <string name="newgame_asking">Die Geschichte sucht ihre Fragen …</string>
+    <string name="newgame_asking_flavor">Die Welt überlegt, was sie von dir wissen will …</string>
     <string name="newgame_weave_failed_title">Noch nicht …</string>
     <string name="newgame_weave_failed_reason">Die Geschichte wollte sich noch nicht weben: Die Antwort der KI war unbrauchbar (%1$s). Erneut versuchen?</string>
     <string name="newgame_weave_interrupted">Das Weben wurde unterbrochen, weil Android die App beendet hat. Erneut versuchen?</string>
@@ -100,6 +102,9 @@
     <string name="history_title">Letzte Meldungen</string>
     <string name="history_empty">Noch keine Meldungen.</string>
     <string name="item_taken">Du nimmst: %1$s</string>
+    <string name="plot_stage_done">Ein Stück des roten Fadens ist gesponnen: %1$s</string>
+    <string name="plot_item_granted">Du erhältst: %1$s</string>
+    <string name="plot_knowledge_learned">Du weißt jetzt: %1$s</string>
     <string name="item_selected">%1$s ausgewählt — tippe ein Ziel an.</string>
     <string name="item_deselected">Auswahl aufgehoben.</string>
     <string name="state_locked">verschlossen</string>
