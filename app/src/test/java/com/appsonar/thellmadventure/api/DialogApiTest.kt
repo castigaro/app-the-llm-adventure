@@ -83,6 +83,22 @@ class DialogApiTest {
     }
 
     @Test
+    fun `world IDs copied into speech and options are removed`() {
+        val (save, npc) = saveWithNpc("Wächter")
+        server.enqueue(anthropic(JSONObject().apply {
+            put("sag", "Der Ring (i1) liegt beim Wärterhaus b9.")
+            put("optionen", JSONArray().put("Zum Wärterhaus b9 gehen").put("Den Wächter n1 nach dem Ring fragen"))
+            put("effekte", JSONArray())
+        }.toString()))
+
+        val turn = DialogApi.turn(context, save, npc, chosenOption = null)
+
+        assertEquals("Der Ring liegt beim Wärterhaus.", turn.say)
+        assertEquals(listOf("Zum Wärterhaus gehen", "Den Wächter nach dem Ring fragen"), turn.options)
+        assertTrue(server.takeRequest().body.readUtf8().contains("nie mit ihrer ID"))
+    }
+
+    @Test
     fun `new item without erhalte-NEU is discarded`() {
         val (save, npc) = saveWithNpc("Händler") // may create
         server.enqueue(anthropic(JSONObject().apply {
