@@ -785,7 +785,9 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
 
     /** Tells the player what the plot engine did during the last state change (already saved). */
     private fun announcePlot() {
-        val lines = PlotNoticeText.lines(this, save, PlotEngine.drainNotices(save))
+        val notices = PlotEngine.drainNotices(save)
+        PlotNoticeText.rememberHandovers(this, save, notices)
+        val lines = PlotNoticeText.lines(this, save, notices)
         if (lines.isEmpty()) return
         val text = lines.joinToString("\n")
         // Silent: speaking would cut off the line that caused it.

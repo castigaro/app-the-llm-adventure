@@ -58,7 +58,11 @@ class PlotNoticeTextTest {
         return Scene(GameSave(name = "T", world = world, roomId = room.id), fisher, fire, flint)
     }
 
-    private fun lines(save: GameSave) = PlotNoticeText.lines(context, save, PlotEngine.drainNotices(save))
+    private fun lines(save: GameSave): List<String> {
+        val notices = PlotEngine.drainNotices(save)
+        PlotNoticeText.rememberHandovers(context, save, notices)
+        return PlotNoticeText.lines(context, save, notices)
+    }
 
     @Test
     fun `a figure that completes the stage hands the reward over in its dialogue`() {

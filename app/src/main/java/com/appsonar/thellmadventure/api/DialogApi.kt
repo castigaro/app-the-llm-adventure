@@ -1,6 +1,7 @@
 package com.appsonar.thellmadventure.api
 
 import android.content.Context
+import com.appsonar.thellmadventure.R
 import com.appsonar.thellmadventure.data.CachedTurn
 import com.appsonar.thellmadventure.data.DialogMessage
 import com.appsonar.thellmadventure.data.GameSave
@@ -129,12 +130,22 @@ object DialogApi {
                 effects = effects + Effect.LearnKnowledge(knowledge.revealable.first().id, npc.name, npc.id)
             }
         }
-        save.dialogCache[cacheKey] = CachedTurn(
-            parsed.say,
-            parsed.options,
-            effects.filterIsInstance<Effect.LearnKnowledge>().map { it.knowledgeId },
-        )
-        return Turn(parsed.say, parsed.options, effects)
+        // Only farewells were offered: the opening, or a figure that still has something to tell,
+        // keeps one way to go on; otherwise the leave button ends the talk.
+        val options = if (parsed.options.isEmpty() && (chosenOption == null || knowledge?.revealable?.isNotEmpty() == true)) {
+            listOf(context.getString(R.string.dialog_tell_more))
+        } else {
+            parsed.options
+        }
+        // A turn without options is not kept: the next visit must be able to ask again.
+        if (options.isNotEmpty()) {
+            save.dialogCache[cacheKey] = CachedTurn(
+                parsed.say,
+                options,
+                effects.filterIsInstance<Effect.LearnKnowledge>().map { it.knowledgeId },
+            )
+        }
+        return Turn(parsed.say, options, effects)
     }
 
     /**
@@ -180,16 +191,20 @@ object DialogApi {
     internal fun isFarewell(option: String): Boolean {
         val text = option.lowercase().trim()
         if (FAREWELL.containsMatchIn(text)) return true
-        // A stage direction like "(Du gehst deines Weges.)" or "(Ohne ein Wort weitergehen.)".
-        return text.startsWith("(") && LEAVING.containsMatchIn(text)
+        // "Bis bald, Fenna." is a goodbye, "Wie kann ich hier weitergehen?" a question.
+        if (!text.endsWith("?") && PARTING.containsMatchIn(text)) return true
+        // A stage direction like "(Du gehst deines Weges.)" – but "(Du gehst mit ihr zum Hafen.)" goes on.
+        return text.startsWith("(") && LEAVING.containsMatchIn(text) && !DESTINATION.containsMatchIn(text)
     }
 
     private val FAREWELL = Regex(
-        """\b(bis bald|bis später|bis spaeter|bis dann|bis zum nächsten mal|auf wiedersehen|leb wohl|lebt wohl|lebewohl|""" +
-            """tschüss|tschüs|tschuess|adieu|ich muss (jetzt |nun )?los|ich gehe jetzt|ich geh jetzt|ich verabschiede|""" +
-            """ich (sehe|schaue) mich (hier |noch |etwas |ein wenig )?um|deines weges|meines weges|weitergehen)\b"""
+        """\b(bis zum nächsten mal|auf wiedersehen|leb wohl|lebt wohl|lebewohl|tschüss|tschüs|tschuess|adieu|""" +
+            """ich muss (jetzt |nun )?los|ich gehe jetzt|ich geh jetzt|ich verabschiede|""" +
+            """ich (sehe|schaue) mich (hier |noch |etwas |ein wenig )?um|deines weges|meines weges)\b"""
     )
+    private val PARTING = Regex("""\b(bis bald|bis später|bis spaeter|bis dann|weitergehen)\b""")
     private val LEAVING = Regex("""\b(gehst|gehen|gehe|geht|verlässt|verlassen|wendest dich ab|wende mich ab)\b""")
+    private val DESTINATION = Regex("""\b(mit|zu|zum|zur|nach|in|ins)\b""")
 
     /** Whether a figure speaks is the AI's reading of its card; the rule is always there. */
     internal const val MUTE_RULE =

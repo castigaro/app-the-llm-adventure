@@ -168,8 +168,28 @@ class DialogApiTest {
     }
 
     @Test
+    fun `an opening with only farewells still offers a way on and is not cached empty`() {
+        val (save, npc) = saveWithNpc("Fischerin")
+        server.enqueue(options("Leb wohl.", "Bis bald!"))
+        server.enqueue(options("Leb wohl."))
+        server.enqueue(options("Was ist hier los?"))
+
+        val opening = DialogApi.turn(context, save, npc, chosenOption = null)
+        val empty = DialogApi.turn(context, save, npc, chosenOption = "Erzähl mir mehr.")
+        DialogApi.turn(context, save, npc, chosenOption = "Erzähl mir mehr.")
+
+        assertEquals(listOf("Erzähl mir mehr."), opening.options)
+        assertTrue(empty.options.isEmpty())
+        assertTrue("a turn without options is asked anew", save.dialogCache.values.none { it.options.isEmpty() })
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
     fun `real questions are no farewells`() {
-        listOf("Kennst du den Weg zum Turm?", "Gehst du oft zum Hafen?", "Zeig mir die Laterne.").forEach {
+        listOf(
+            "Kennst du den Weg zum Turm?", "Gehst du oft zum Hafen?", "Zeig mir die Laterne.",
+            "Wie kann ich hier weitergehen?", "Bis dann der Nebel kommt – was tun wir?", "(Du gehst mit ihr zum Hafen.)",
+        ).forEach {
             assertFalse(it, DialogApi.isFarewell(it))
         }
         listOf("Auf Wiedersehen!", "Ich muss jetzt los.", "(Du wendest dich ab und gehst.)").forEach {

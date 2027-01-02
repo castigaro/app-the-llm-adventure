@@ -121,6 +121,7 @@
     <string name="plot_item_granted">Du erhältst: %1$s</string>
     <string name="plot_knowledge_learned">Du weißt jetzt: %1$s</string>
     <string name="plot_lock_opened">%1$s öffnet sich.</string>
+    <string name="dialog_tell_more">Erzähl mir mehr.</string>
     <string name="reward_item_figure">%1$s gibt dir: %2$s.</string>
     <string name="reward_item_thing">Bei „%1$s“ findest du: %2$s.</string>
     <string name="reward_item_stage">Mit „%1$s“ gelöst erhältst du: %2$s.</string>
