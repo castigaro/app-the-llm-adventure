@@ -23,6 +23,7 @@ import com.appsonar.thellmadventure.world.Prop
  *   erhalte:iX             – hidden/NPC item iX into the inventory
  *   fakt:<text>            – free fact
  *   wissen:W1              – a plot figure reveals knowledge it may reveal now
+ *   benutze:iX@pY          – the player uses carried item iX on prop pY here (an open planned use)
  *   ende                   – secret goal reached (only if actually fulfilled)
  *
  * Locks belong to the plot: only the plot engine opens them, when their
@@ -45,6 +46,8 @@ object WhitelistCatalog {
         }
         // Plot knowledge this figure may reveal now
         PlotEngine.figureKnowledge(save, npc.id)?.revealable?.forEach { ids.add("wissen:${it.id}") }
+        // Open planned uses at the figure's place that the player can do right now
+        PlotEngine.openUsesAt(save, npc.roomId).forEach { (item, propId) -> ids.add("benutze:${item.id}@$propId") }
         ids.add("fakt")
         return ids
     }
@@ -100,6 +103,9 @@ object WhitelistCatalog {
                     effects.add(Effect.SetPropState(propId, key, value))
                 }
                 id.startsWith("wissen:") -> effects.add(Effect.LearnKnowledge(id.removePrefix("wissen:"), source, sourceId))
+                id.startsWith("benutze:") -> id.removePrefix("benutze:").split('@').takeIf { it.size == 2 }?.let { (itemId, propId) ->
+                    effects.add(Effect.UseItemOn(itemId, propId))
+                }
             }
         }
         return effects

@@ -101,7 +101,15 @@ object DialogApi {
                         "zur Rolle passenden Gegenstand geben. Nur wenn es die Szene wirklich verlangt."
                 )
             }
-            knowledge?.let { append(knowledgeRules(save, it)) }
+            knowledge?.let { appendLine(knowledgeRules(save, it)) }
+            // What the player can do here with what they carry – the engine decides, the figure only narrates.
+            PlotEngine.openUsesAt(save, npc.roomId).forEach { (item, propId) ->
+                val prop = save.world.placeProps(npc.roomId).firstOrNull { it.id == propId } ?: return@forEach
+                appendLine(
+                    "- Der Spieler trägt „${item.name}“ bei sich und kann es hier an „${prop.name}“ benutzen: " +
+                        "setze benutze:${item.id}@$propId nur, wenn er es im Gespräch wirklich tut – dann gelingt es."
+                )
+            }
         }.trimEnd()
         val system = LlmClient.Prompt(stable, dynamic)
 
@@ -149,12 +157,15 @@ object DialogApi {
     }
 
     /**
-     * The cache key: figure, stage, the normalised choice and – after the
-     * opening – a short hash of the figure's previous line, so a generic
-     * choice does not get an answer that followed a different line.
+     * The cache key: figure, stage, the normalised choice, the planned uses
+     * open here (so a carried item is not met by an answer from before) and –
+     * after the opening – a short hash of the figure's previous line, so a
+     * generic choice does not get an answer that followed a different line.
      */
     private fun cacheKey(save: GameSave, npc: Npc, chosenOption: String?): String {
-        val base = "${npc.id}|${save.world.plot?.progress?.stageIndex ?: 0}|${PlotNames.normalize(chosenOption.orEmpty())}"
+        val uses = PlotEngine.openUsesAt(save, npc.roomId).joinToString(",") { (item, propId) -> "${item.id}@$propId" }
+        val base = "${npc.id}|${save.world.plot?.progress?.stageIndex ?: 0}|${PlotNames.normalize(chosenOption.orEmpty())}" +
+            (if (uses.isEmpty()) "" else "|$uses")
         if (chosenOption == null) return base
         val previous = save.historyFor(npc.id).lastOrNull { it.role == DialogMessage.ROLE_NPC }?.text.orEmpty()
         return "$base|${Integer.toHexString(previous.hashCode())}"

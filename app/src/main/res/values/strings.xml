@@ -16,6 +16,8 @@
     <string name="delete">Löschen</string>
     <string name="cancel">Abbrechen</string>
     <string name="ok">OK</string>
+    <string name="yes">Ja</string>
+    <string name="no">Nein</string>
 
     <!-- App menu -->
     <string name="menu_app_settings">App-Einstellungen</string>
@@ -73,6 +75,7 @@
     <string name="game_menu">Menü</string>
     <string name="game_menu_title">Spielmenü</string>
     <string name="menu_diary">Tagebuch</string>
+    <string name="menu_exit_building">Zum Ausgang</string>
     <string name="narrator_title">Modell für Gespräche</string>
     <string name="narrator_hint">Figuren, Aktionen und die Werkbank nutzen dieses Modell. Geschichte, Fragen und Orte plant das oben gewählte Modell.</string>
     <string name="narrator_same_as_planner">Wie Planer</string>
@@ -133,6 +136,8 @@
     <string name="reward_place_stage">Mit „%1$s“ gelöst kennst du nun einen neuen Ort: %2$s.</string>
     <string name="lock_stays_shut">%1$s bewirkt hier nichts – es bleibt verschlossen.</string>
     <string name="prop_locked">%1$s ist verschlossen.</string>
+    <string name="use_offer">%1$s benutzen?</string>
+    <string name="use_offer_put">%1$s hineinlegen?</string>
     <string name="item_selected">%1$s ausgewählt — tippe ein Ziel an.</string>
     <string name="item_deselected">Auswahl aufgehoben.</string>
     <string name="state_locked">verschlossen</string>

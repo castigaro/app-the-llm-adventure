@@ -279,11 +279,15 @@ object PlotEngine {
     fun plannedUse(save: GameSave, itemId: String, propId: String): Block.Use? {
         val plot = save.world.plot ?: return null
         val world = save.world
+        return openUses(plot)
+            .firstOrNull { matchesItem(world, plot, it.itemId, itemId) && matchesTarget(world, plot, it.targetId, propId) }
+    }
+
+    /** The unfulfilled `benutze:` steps of the current and later stages and of unopened locks' openers. */
+    private fun openUses(plot: Plot): List<Block.Use> {
         val stageBlocks = plot.stages.drop(plot.progress.stageIndex).flatMap { stage -> stage.ways.flatMap { it.blocks } }
         val openerBlocks = plot.locks.filter { it.id !in plot.progress.opened }.flatMap { it.opener }
-        return (stageBlocks + openerBlocks).filterIsInstance<Block.Use>()
-            .filter { it.key !in plot.progress.fulfilled }
-            .firstOrNull { matchesItem(world, plot, it.itemId, itemId) && matchesTarget(world, plot, it.targetId, propId) }
+        return (stageBlocks + openerBlocks).filterIsInstance<Block.Use>().filter { it.key !in plot.progress.fulfilled }
     }
 
     /** The planned recipe whose two inputs items [first] and [second] are, in any order; null if unplanned. */
@@ -308,6 +312,25 @@ object PlotEngine {
         val plot = save.world.plot ?: return null
         return plot.elements.firstOrNull { it.kind == ElementKind.ITEM && plot.bindings[it.id] == itemId }?.role
     }
+
+    /**
+     * The carried item that would perform an open planned use on world thing
+     * [worldId] (prop, building or door key; a `benutze:` step of this or a
+     * later stage, or a lock opener); null if the player carries none – then
+     * nothing is offered, nothing spoiled.
+     */
+    fun offeredUse(save: GameSave, worldId: String): Item? {
+        val plot = save.world.plot ?: return null
+        val world = save.world
+        return openUses(plot).firstNotNullOfOrNull { block ->
+            world.inventory().firstOrNull { matchesItem(world, plot, block.itemId, it.id) }
+                ?.takeIf { matchesTarget(world, plot, block.targetId, worldId) }
+        }
+    }
+
+    /** The planned uses the player could perform at place [placeId] right now: carried item and target prop. */
+    fun openUsesAt(save: GameSave, placeId: String): List<Pair<Item, String>> =
+        save.world.placeProps(placeId).mapNotNull { prop -> offeredUse(save, prop.id)?.let { it to prop.id } }
 
     /**
      * Counts a player turn with a figure that had knowledge to reveal but did
@@ -449,10 +472,8 @@ object PlotEngine {
         lock.content.forEach { id ->
             when (plot.element(id)?.kind) {
                 ElementKind.KNOWLEDGE -> learn(save, plot, id, lock.name)
-                ElementKind.PLACE -> {
-                    reveal(save, plot, id)
-                    if (behind != null && id !in plot.bindings) plot.bindings[id] = behind.id
-                }
+                // A place is an outdoor area: it is bound when a parcel is generated.
+                ElementKind.PLACE -> reveal(save, plot, id)
                 ElementKind.ITEM -> when {
                     !PlotPlacer.needsPlacement(world, plot, id) -> Unit
                     container != null && container.itemId == null -> PlotPlacer.putItemInto(save, plot, id, container)

@@ -75,7 +75,7 @@ object PlotPlacer {
      * otherwise a key, its door and the goal could all land in the first
      * place and end the game there.
      */
-    fun nextBindings(save: GameSave, kind: PlaceKind, behind: String? = null): List<Placement> {
+    fun nextBindings(save: GameSave, kind: PlaceKind, behind: String? = null, newDoorsAllowed: Int = Int.MAX_VALUE): List<Placement> {
         val plot = save.world.plot ?: return emptyList()
         val world = save.world
         val content = mutableListOf<Placement>()
@@ -84,7 +84,7 @@ object PlotPlacer {
                 when {
                     element.kind == ElementKind.ITEM && needsPlacement(world, plot, element.id) ->
                         content.add(placement(plot, element.id, Slot.ITEM, forced = true))
-                    element.kind == ElementKind.PLACE && element.id !in plot.bindings ->
+                    element.kind == ElementKind.PLACE && element.id !in plot.bindings && kind == PlaceKind.PARCEL ->
                         content.add(placement(plot, element.id, Slot.PLACE, forced = true))
                 }
             }
@@ -115,6 +115,9 @@ object PlotPlacer {
                 if (chosen.size >= MAX_PER_PLACE) return@forEach
                 if ((content + chosen).any { it.planId == id }) return@forEach
                 val slot = slotFor(plot, id) ?: return@forEach
+                // A plot place is an outdoor area; an entrance lock needs a room behind it within the budget.
+                if (slot == Slot.PLACE && kind != PlaceKind.PARCEL) return@forEach
+                if (slot == Slot.ENTRANCE_LOCK && kind == PlaceKind.ROOM && newDoorsAllowed <= 0) return@forEach
                 val taken = (content + chosen).count { it.slot == slot }
                 if (slot in SINGLE_SLOTS && taken > 0) return@forEach
                 chosen.add(placement(plot, id, slot, forced))
@@ -222,6 +225,31 @@ object PlotPlacer {
         val plot = save.world.plot ?: return
         tags.placed.forEach { (planId, worldId) -> bindPlaced(save, plot, place, planId, worldId) }
         tags.placements.filter { it.forced && it.planId !in tags.placed }.forEach { forcePlace(save, plot, place, it) }
+        uncoverPlotProps(save.world, plot, place)
+    }
+
+    /**
+     * The tiles whose figure would hide the prop at (tx,ty): drawn later in
+     * the isometric painter order (higher tx + ty) and overlapping on screen –
+     * straight in front and the two diagonal neighbours in front.
+     */
+    fun coveringTiles(tx: Int, ty: Int): Set<Pair<Int, Int>> = setOf(tx + 1 to ty + 1, tx + 1 to ty, tx to ty + 1)
+
+    /** Figures never stand in front of a plot object or plot lock; those that do step aside. */
+    private fun uncoverPlotProps(world: WorldState, plot: Plot, place: Place) {
+        val hidden = plotPropTiles(plot, place)
+        if (hidden.isEmpty()) return
+        place.npcIds.mapNotNull { world.npcs[it] }.filter { (it.tx to it.ty) in hidden }.forEach { npc ->
+            val tile = freeTile(world, place, avoid = hidden) ?: return@forEach
+            npc.tx = tile.first
+            npc.ty = tile.second
+        }
+    }
+
+    /** The tiles in front of the place's props that realise a plot object or lock. */
+    private fun plotPropTiles(plot: Plot, place: Place): Set<Pair<Int, Int>> {
+        val plotProps = plot.bindings.filter { (id, _) -> plot.element(id)?.kind == ElementKind.OBJECT || plot.lock(id) != null }.values.toSet()
+        return place.props.filter { it.id in plotProps }.flatMap { coveringTiles(it.tx, it.ty) }.toSet()
     }
 
     // ---- What still needs a place -------------------------------------------------
@@ -366,7 +394,7 @@ object PlotPlacer {
                 return
             }
             Slot.FIGURE -> {
-                val tile = freeTile(world, place) ?: return
+                val tile = freeTile(world, place, avoid = plotPropTiles(plot, place)) ?: return
                 val hash = placement.name.hashCode()
                 val npc = Npc(
                     id = world.nextId("n"),
@@ -454,8 +482,8 @@ object PlotPlacer {
         return prop
     }
 
-    private fun freeTile(world: WorldState, place: Place): Pair<Int, Int>? {
-        val npcTiles = world.npcs.values.filter { it.roomId == place.id }.map { it.tx to it.ty }.toSet()
+    private fun freeTile(world: WorldState, place: Place, avoid: Set<Pair<Int, Int>> = emptySet()): Pair<Int, Int>? {
+        val npcTiles = world.npcs.values.filter { it.roomId == place.id }.map { it.tx to it.ty }.toSet() + avoid
         return when (place) {
             is Place.InRoom -> {
                 val room = place.room

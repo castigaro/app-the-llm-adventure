@@ -324,6 +324,28 @@ class PlotEngineTest {
     }
 
     @Test
+    fun `a planned use is offered only while the player carries its item`() {
+        val scene = scene()
+        val save = scene.save
+        val plot = save.plot()
+        plot.bindings["X1"] = scene.fire.id
+
+        assertNull("nothing carried, nothing spoiled", PlotEngine.offeredUse(save, scene.fire.id))
+        val filled = Item(save.world.nextId("i"), "Gefüllte Laterne", holder = Item.HOLDER_INVENTORY).also(save.world::addItem)
+        assertEquals(filled.id, PlotEngine.offeredUse(save, scene.fire.id)?.id)
+        // A lock opener counts too: the flint from the start opens the sealed bottle.
+        val flint = PlotEngine.offeredUse(save, scene.bottle.id)!!
+        assertEquals("Feuerstein", flint.name)
+        assertNull("a prop outside the plot offers nothing", PlotEngine.offeredUse(save, save.world.rooms.values.first().props.first().id))
+        assertEquals(listOf(filled.id to scene.fire.id, flint.id to scene.bottle.id), PlotEngine.openUsesAt(save, save.roomId).map { (item, prop) -> item.id to prop })
+
+        assertEquals(PlotEngine.LockUse.OPENED, PlotEngine.useOnLock(save, flint.id, scene.bottle.id))
+        GameEngine.apply(save, listOf(Effect.UseItemOn(filled.id, scene.fire.id)))
+        assertNull("done is no longer offered", PlotEngine.offeredUse(save, scene.bottle.id))
+        assertNull(PlotEngine.offeredUse(save, scene.fire.id))
+    }
+
+    @Test
     fun `an object source reveals its knowledge from its stage on and names itself`() {
         val scene = scene()
         val save = scene.save

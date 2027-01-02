@@ -5,8 +5,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.appsonar.common.llm.ProviderSettings
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.world.Building
+import com.appsonar.thellmadventure.world.BuildingStyle
 import com.appsonar.thellmadventure.world.Door
 import com.appsonar.thellmadventure.world.GoalType
+import com.appsonar.thellmadventure.world.Interiors
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Limits
 import com.appsonar.thellmadventure.world.OutdoorMap
@@ -233,5 +235,61 @@ class RoomGenApiTest {
         val back = room.doors.first { it.wall == Wall.S }
         assertEquals("welt:${building.id}", back.targetRoomId)
         assertTrue(!back.locked)
+    }
+
+    /** A building of [style] on a meadow, still without an interior. */
+    private fun saveWithBuilding(style: BuildingStyle): Pair<GameSave, Building> {
+        val world = WorldState()
+        world.outdoor = OutdoorMap()
+        val parcel = Parcel(world.nextId("g"), 0, 0, "Wiese")
+        world.outdoor!!.addParcel(parcel)
+        val building = Building(world.nextId("b"), "Kate", tx = 4, ty = 4, w = 2, h = 2, style = style)
+        world.outdoor!!.buildings[building.id] = building
+        parcel.buildingIds.add(building.id)
+        return GameSave(name = "T", world = world, roomId = GameSave.PLACE_OUTDOORS) to building
+    }
+
+    private fun userText(): String =
+        JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages").getJSONObject(0).getString("content")
+
+    @Test
+    fun `a small hut is a single room – its door into the unknown is dropped`() {
+        val (save, hut) = saveWithBuilding(BuildingStyle.HUETTE)
+        server.enqueue(anthropic(validAnswer()))
+
+        val room = RoomGenApi.generateInterior(context, save, hut)
+
+        assertTrue(userText().contains("letzte Raum dieses Gebäudes"))
+        assertEquals(listOf("welt:${hut.id}"), room.doors.map { it.targetRoomId })
+    }
+
+    @Test
+    fun `a house stops growing at its budget – only the way back remains`() {
+        val (save, house) = saveWithBuilding(BuildingStyle.HAUS)
+        server.enqueue(anthropic(validAnswer()))
+        server.enqueue(anthropic(validAnswer()))
+
+        val hall = RoomGenApi.generateInterior(context, save, house)
+        assertTrue(userText().contains("noch Platz für 1 weitere"))
+        val north = hall.doors.single { it.targetRoomId == null }
+
+        val last = RoomGenApi.generate(context, save, hall, north)
+        assertTrue(userText().contains("letzte Raum dieses Gebäudes"))
+        assertEquals("only the way back", listOf(hall.id), last.doors.map { it.targetRoomId })
+        assertEquals(setOf(hall.id, last.id), Interiors.rooms(save.world, house))
+    }
+
+    @Test
+    fun `every place prompt allows one hint object and no repeated hint`() {
+        val save = saveWithOrigin()
+        val origin = save.world.room(save.roomId)!!
+        server.enqueue(anthropic(validAnswer()))
+
+        RoomGenApi.generate(context, save, origin, origin.doors.first())
+
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body.contains("Höchstens EIN Hinweis-Ding"))
+        assertTrue(body.contains("nie ein Hinweis, den es anderswo schon gibt"))
+        assertTrue(body.contains("wo das Gesuchte zu finden ist"))
     }
 }
