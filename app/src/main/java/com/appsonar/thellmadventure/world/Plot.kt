@@ -354,11 +354,24 @@ class PlotProgress(
     }
 }
 
-/** What the engine tells the player about the plot; never saved. */
+/** Where a stage reward comes from in the story: who handed it over or where it was found. */
+sealed class RewardSource {
+    /** A figure of the world, [npcId] for its dialogue history. */
+    class Figure(val npcId: String, val name: String) : RewardSource()
+
+    /** An object, lock or place the player used or handled. */
+    class Thing(val name: String) : RewardSource()
+
+    /** Anything else (crafting, picking up): the stage itself. */
+    class Stage(val title: String) : RewardSource()
+}
+
+/** What the engine tells the player about the plot; never saved. [source] is set for stage rewards. */
 sealed class PlotNotice {
     class StageCompleted(val title: String) : PlotNotice()
-    class ItemGranted(val itemId: String) : PlotNotice()
-    class KnowledgeLearned(val name: String) : PlotNotice()
+    class ItemGranted(val itemId: String, val source: RewardSource? = null) : PlotNotice()
+    class KnowledgeLearned(val name: String, val source: RewardSource? = null) : PlotNotice()
+    class PlaceRevealed(val name: String, val source: RewardSource) : PlotNotice()
     class LockOpened(val name: String) : PlotNotice()
 }
 

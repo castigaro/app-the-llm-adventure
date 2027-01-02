@@ -37,8 +37,8 @@ sealed class Effect {
     /** Observation: the player engaged figure or prop [entityId]; changes nothing itself. */
     class Contact(val entityId: String) : Effect()
 
-    /** A plot figure revealed knowledge [knowledgeId] (`wissen:`); [source] names it for the diary. */
-    class LearnKnowledge(val knowledgeId: String, val source: String) : Effect()
+    /** A plot figure revealed knowledge [knowledgeId] (`wissen:`); [source] names it, [sourceId] is its npc id. */
+    class LearnKnowledge(val knowledgeId: String, val source: String, val sourceId: String? = null) : Effect()
 
     /** The secret goal is reached – end of the game. */
     object EndGame : Effect()
@@ -107,7 +107,7 @@ object GameEngine {
     private fun observationOf(effect: Effect): PlotEngine.Observation? = when (effect) {
         is Effect.UseItemOn -> PlotEngine.Observation.Used(effect.itemId, effect.targetId)
         is Effect.Contact -> PlotEngine.Observation.Met(effect.entityId)
-        is Effect.LearnKnowledge -> PlotEngine.Observation.Learned(effect.knowledgeId, effect.source)
+        is Effect.LearnKnowledge -> PlotEngine.Observation.Learned(effect.knowledgeId, effect.source, effect.sourceId)
         else -> null
     }
 }

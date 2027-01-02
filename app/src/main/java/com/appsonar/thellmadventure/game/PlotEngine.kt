@@ -14,6 +14,7 @@ import com.appsonar.thellmadventure.world.PlotElement
 import com.appsonar.thellmadventure.world.PlotNotice
 import com.appsonar.thellmadventure.world.PlotRecipe
 import com.appsonar.thellmadventure.world.Reward
+import com.appsonar.thellmadventure.world.RewardSource
 import com.appsonar.thellmadventure.world.Stage
 import com.appsonar.thellmadventure.world.WorldState
 
@@ -47,8 +48,8 @@ object PlotEngine {
         /** The player engaged figure or prop [entityId]. */
         class Met(val entityId: String) : Observation()
 
-        /** The player learned plan knowledge [knowledgeId] from [source] (a name for the diary). */
-        class Learned(val knowledgeId: String, val source: String = "") : Observation()
+        /** The player learned plan knowledge [knowledgeId] from [source] (a name for the diary), npc [sourceId] if a figure. */
+        class Learned(val knowledgeId: String, val source: String = "", val sourceId: String? = null) : Observation()
     }
 
     /** A way of the current stage with the fulfilment of each block. */
@@ -95,7 +96,17 @@ object PlotEngine {
             is Observation.Learned -> learn(save, plot, observation.knowledgeId, observation.source)
             null -> Unit
         }
-        settle(save, plot)
+        settle(save, plot, originOf(world, observation))
+    }
+
+    /** Who or what the player dealt with: the source of a reward this step earns. */
+    private fun originOf(world: WorldState, observation: Observation?): RewardSource? = when (observation) {
+        is Observation.Used -> worldName(world, observation.targetId)?.let { RewardSource.Thing(it) }
+        is Observation.Met -> world.npcs[observation.entityId]?.let { RewardSource.Figure(it.id, it.name) }
+            ?: worldName(world, observation.entityId)?.let { RewardSource.Thing(it) }
+        is Observation.Learned -> observation.sourceId?.let { id -> world.npcs[id]?.let { RewardSource.Figure(id, it.name) } }
+            ?: observation.source.takeIf { it.isNotBlank() }?.let { RewardSource.Thing(it) }
+        is Observation.Crafted, null -> null
     }
 
     /** What using an item on a locked world thing did. */
@@ -352,7 +363,7 @@ object PlotEngine {
 
     // ---- Settling ------------------------------------------------------------
 
-    private fun settle(save: GameSave, plot: Plot) {
+    private fun settle(save: GameSave, plot: Plot, origin: RewardSource? = null) {
         repeat(MAX_ROUNDS) {
             val before = signature(plot)
             checkInventory(save, plot)
@@ -362,7 +373,7 @@ object PlotEngine {
             plot.locks.filter { it.id !in plot.progress.opened && it.opener.isNotEmpty() }.forEach { lock ->
                 if (lock.opener.all { it.key in plot.progress.fulfilled }) open(save, plot, lock)
             }
-            completeStage(save, plot)
+            completeStage(save, plot, origin)
             if (signature(plot) == before) return
         }
     }
@@ -386,7 +397,7 @@ object PlotEngine {
         }
     }
 
-    private fun completeStage(save: GameSave, plot: Plot) {
+    private fun completeStage(save: GameSave, plot: Plot, origin: RewardSource?) {
         val stage = plot.currentStage() ?: return
         val done = stage.ways.any { way -> way.blocks.all { it.key in plot.progress.fulfilled } }
         if (!done) return
@@ -394,12 +405,19 @@ object PlotEngine {
         plot.progress.stageIndex++
         save.world.addFact("Etappe „${stage.title}“ des roten Fadens erfüllt")
         plot.notices.add(PlotNotice.StageCompleted(stage.title))
+        // A reward comes from somewhere in the story: the figure, the thing, or the stage itself.
+        val source = origin ?: RewardSource.Stage(stage.title)
+        val label = when (source) {
+            is RewardSource.Figure -> source.name
+            is RewardSource.Thing -> source.name
+            is RewardSource.Stage -> source.title
+        }
         stage.rewards.forEach { reward ->
             when (reward) {
                 is Reward.OpenLock -> plot.lock(reward.targetId)?.let { open(save, plot, it) }
-                is Reward.GiveItem -> grant(save, plot, reward.targetId)
-                is Reward.RevealPlace -> reveal(save, plot, reward.targetId)
-                is Reward.TeachKnowledge -> learn(save, plot, reward.targetId, stage.title)
+                is Reward.GiveItem -> grant(save, plot, reward.targetId, source)
+                is Reward.RevealPlace -> reveal(save, plot, reward.targetId, source)
+                is Reward.TeachKnowledge -> learn(save, plot, reward.targetId, label, source)
             }
         }
     }
@@ -448,7 +466,7 @@ object PlotEngine {
     }
 
     /** Hands an item element to the player: the bound world item, or a new one made from the plan. */
-    private fun grant(save: GameSave, plot: Plot, elementId: String) {
+    private fun grant(save: GameSave, plot: Plot, elementId: String, source: RewardSource? = null) {
         val element = plot.element(elementId)?.takeIf { it.kind == ElementKind.ITEM } ?: return
         if (elementId in plot.progress.granted) return
         val world = save.world
@@ -471,22 +489,29 @@ object PlotEngine {
                 plot.bindings[elementId] = it.id
             }
         }
-        world.addFact("Spieler erhielt ${item.id} (${item.name}) durch den roten Faden")
-        plot.notices.add(PlotNotice.ItemGranted(item.id))
+        val from = when (source) {
+            is RewardSource.Figure -> " von ${source.name}"
+            is RewardSource.Thing -> " bei ${source.name}"
+            is RewardSource.Stage -> " mit der Etappe „${source.title}“"
+            null -> " durch den roten Faden"
+        }
+        world.addFact("Spieler erhielt ${item.id} (${item.name})$from")
+        plot.notices.add(PlotNotice.ItemGranted(item.id, source))
     }
 
-    private fun learn(save: GameSave, plot: Plot, knowledgeId: String, source: String) {
+    private fun learn(save: GameSave, plot: Plot, knowledgeId: String, source: String, reward: RewardSource? = null) {
         val element = plot.element(knowledgeId)?.takeIf { it.kind == ElementKind.KNOWLEDGE } ?: return
         if (!plot.progress.learned.add(knowledgeId)) return
         if (source.isNotBlank()) plot.progress.sources[knowledgeId] = source
         save.world.addFact("Spieler weiß nun: ${element.name}")
-        plot.notices.add(PlotNotice.KnowledgeLearned(element.name))
+        plot.notices.add(PlotNotice.KnowledgeLearned(element.name, reward))
     }
 
-    private fun reveal(save: GameSave, plot: Plot, placeId: String) {
+    private fun reveal(save: GameSave, plot: Plot, placeId: String, reward: RewardSource? = null) {
         val element = plot.element(placeId)?.takeIf { it.kind == ElementKind.PLACE } ?: return
         if (!plot.progress.revealed.add(placeId)) return
         save.world.addFact("Der Ort „${element.name}“ ist nun bekannt")
+        reward?.let { plot.notices.add(PlotNotice.PlaceRevealed(element.name, it)) }
     }
 
     /** An object the player engaged reveals its knowledge; figures speak through `wissen:` instead. */

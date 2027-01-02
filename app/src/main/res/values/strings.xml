@@ -121,6 +121,16 @@
     <string name="plot_item_granted">Du erhältst: %1$s</string>
     <string name="plot_knowledge_learned">Du weißt jetzt: %1$s</string>
     <string name="plot_lock_opened">%1$s öffnet sich.</string>
+    <string name="dialog_tell_more">Erzähl mir mehr.</string>
+    <string name="reward_item_figure">%1$s gibt dir: %2$s.</string>
+    <string name="reward_item_thing">Bei „%1$s“ findest du: %2$s.</string>
+    <string name="reward_item_stage">Mit „%1$s“ gelöst erhältst du: %2$s.</string>
+    <string name="reward_knowledge_figure">%1$s erzählt dir: %2$s.</string>
+    <string name="reward_knowledge_thing">Bei „%1$s“ erfährst du: %2$s.</string>
+    <string name="reward_knowledge_stage">Mit „%1$s“ gelöst weißt du nun: %2$s.</string>
+    <string name="reward_place_figure">%1$s erzählt dir von einem Ort: %2$s.</string>
+    <string name="reward_place_thing">Bei „%1$s“ stößt du auf einen Ort: %2$s.</string>
+    <string name="reward_place_stage">Mit „%1$s“ gelöst kennst du nun einen neuen Ort: %2$s.</string>
     <string name="lock_stays_shut">%1$s bewirkt hier nichts – es bleibt verschlossen.</string>
     <string name="prop_locked">%1$s ist verschlossen.</string>
     <string name="item_selected">%1$s ausgewählt — tippe ein Ziel an.</string>
