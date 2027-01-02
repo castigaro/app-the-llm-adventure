@@ -84,10 +84,10 @@ class PlotPlayThroughTest {
 
     @Test
     fun `the fixture plot is solved through generated places`() {
-        // A beach with the fisher's hut; the goal is hidden, the flint carried from the start.
+        // A beach with the fisher's house (room for three rooms); the goal is hidden, the flint carried from the start.
         val world = WorldState().also { it.outdoor = OutdoorMap() }
         val beach = Parcel(world.nextId("g"), 0, 0, "Strand").also { world.outdoor!!.addParcel(it) }
-        val hut = Building(world.nextId("b"), "Fischerhütte", 4, 4, 2, 2).also {
+        val hut = Building(world.nextId("b"), "Fischerhütte", 4, 4, 3, 2).also {
             world.outdoor!!.buildings[it.id] = it
             beach.buildingIds.add(it.id)
         }
@@ -187,16 +187,19 @@ class PlotPlayThroughTest {
         assertEquals(Item.HOLDER_HIDDEN, goal.holder)
         assertTrue(key.holder == Item.HOLDER_INVENTORY)
 
-        // 6. Behind the door: the tower chamber with the goal (the AI's copy becomes the real goal).
+        // 6. Behind the door: the house's last room with the goal (the AI's copy becomes the real goal).
         server.enqueue(answer(room(
             "Kammer", "O1",
             doors = JSONArray(),
             props = JSONArray().put(prop("truhe", 2, "Truhe", item = JSONObject().put("name", "Leuchtstein").put("beschreibung", "Glimmt.").put("icon", icon()).put("planId", "G1"))),
         )))
         val chamber = RoomGenApi.generate(context, save, workshop, towerDoor)
-        assertTrue(prompt().contains("G1 „Leuchtstein“"))
-        assertEquals("Turmkammer", chamber.name)
-        assertEquals(chamber.id, plot.bindings["O1"])
+        val last = prompt()
+        assertTrue(last.contains("G1 „Leuchtstein“"))
+        assertTrue(last.contains("letzte Raum dieses Gebäudes"))
+        assertTrue("the budget is used: only the way back", chamber.doors.none { it.targetRoomId == null })
+        assertNull("a plot place is never a room", plot.bindings["O1"])
+        assertEquals("Kammer", chamber.name)
         assertEquals(1, world.items.values.count { it.name == "Leuchtstein" })
         val chest = chamber.props.single { it.itemId == goal.id }
 

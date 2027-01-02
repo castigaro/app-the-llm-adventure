@@ -42,6 +42,7 @@ import com.appsonar.thellmadventure.ui.InventoryRow
 import com.appsonar.thellmadventure.world.Building
 import com.appsonar.thellmadventure.world.DemoWorld
 import com.appsonar.thellmadventure.world.Door
+import com.appsonar.thellmadventure.world.Interiors
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.ItemRole
 import com.appsonar.thellmadventure.world.Limits
@@ -96,6 +97,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
         binding.isoView.listener = this
         binding.isoView.playerLook = save.playerLook
         binding.isoView.npcProvider = { npcId -> save.world.npcs[npcId] }
+        binding.isoView.itemSelected = { activeItemId != null }
 
         barAdapter = InventoryBarAdapter(::onInventoryTap)
         binding.inventoryBar.layoutManager =
@@ -410,7 +412,19 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             runMutation(prop, active)
             return
         }
-        // 3) Item lying in the open → pick it up (disappears from the room)
+        // 3) Nothing selected, but the player carries what a planned use here needs → offer it.
+        val offered = PlotEngine.offeredUse(save, prop.id)
+        if (offered != null) {
+            val put = prop.type in CONTAINERS && prop.states["verschlossen"] != true
+            askUse(offered, put, yes = { runMutation(prop, offered) }, no = { touchProp(prop) })
+            return
+        }
+        touchProp(prop)
+    }
+
+    /** Tapping a prop without an item: pick up what lies in the open, else use the prop (AI referee). */
+    private fun touchProp(prop: Prop) {
+        // Item lying in the open → pick it up (disappears from the room)
         val itemId = prop.itemId
         if (itemId != null && prop.states["verschlossen"] != true) {
             val item = save.world.items[itemId]
@@ -422,8 +436,17 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
             checkGoal()
             return
         }
-        // 4) Otherwise: use the prop without an item → AI referee
+        // Otherwise: use the prop without an item → AI referee
         runMutation(prop, null)
+    }
+
+    /** Asks whether to use the carried [item] here; [put] words it as putting the item in. */
+    private fun askUse(item: Item, put: Boolean, yes: () -> Unit, no: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setMessage(getString(if (put) R.string.use_offer_put else R.string.use_offer, item.name))
+            .setPositiveButton(R.string.yes) { _, _ -> yes() }
+            .setNegativeButton(R.string.no) { _, _ -> no() }
+            .show()
     }
 
     private fun runMutation(prop: Prop, withItem: Item?) {
@@ -454,10 +477,17 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
 
     /**
      * A locked door, building or container: with an active item the plot
-     * engine tries it as the opener; otherwise only the [hint] is shown.
+     * engine tries it as the opener; without one it offers a carried opener,
+     * otherwise only the [hint] is shown.
      */
-    private fun tryLock(worldId: String, hint: String) {
-        when (val tap = PlotEngine.tapLock(save, activeItemId, worldId)) {
+    private fun tryLock(worldId: String, hint: String, itemId: String? = activeItemId) {
+        if (itemId == null) {
+            PlotEngine.offeredUse(save, worldId)?.let { offered ->
+                askUse(offered, put = false, yes = { tryLock(worldId, hint, offered.id) }, no = { showLockHint(hint) })
+                return
+            }
+        }
+        when (val tap = PlotEngine.tapLock(save, itemId, worldId)) {
             PlotEngine.LockTap.Opened -> {
                 Sfx.play(this, Sfx.DOOR)
                 activeItemId = null
@@ -469,11 +499,13 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
                 Sfx.play(this, Sfx.LOCKED)
                 comment(getString(R.string.lock_stays_shut, tap.itemName))
             }
-            PlotEngine.LockTap.ShowHint -> {
-                Sfx.play(this, Sfx.LOCKED)
-                comment(hint)
-            }
+            PlotEngine.LockTap.ShowHint -> showLockHint(hint)
         }
+    }
+
+    private fun showLockHint(hint: String) {
+        Sfx.play(this, Sfx.LOCKED)
+        comment(hint)
     }
 
     override fun onNpcReached(npc: Npc) {
@@ -577,31 +609,37 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
 
     private fun showMenu() {
         val fullscreen = AppSettings.isFullscreen(this)
-        val options = arrayOf(
-            getString(R.string.menu_diary),
-            getString(R.string.game_save),
-            getString(R.string.game_save_as_story),
-            getString(R.string.game_settings),
-            getString(if (fullscreen) R.string.menu_fullscreen_off else R.string.menu_fullscreen_on),
-            getString(R.string.game_quit),
+        // Inside a building only: straight back out to its entrance.
+        val exit = Interiors.exitTile(save.world, save.roomId)
+        val options = listOfNotNull<Pair<String, () -> Unit>>(
+            exit?.let { tile -> getString(R.string.menu_exit_building) to { leaveBuilding(tile) } },
+            getString(R.string.menu_diary) to ::showDiary,
+            getString(R.string.game_save) to ::saveNamedSlot,
+            getString(R.string.game_save_as_story) to ::saveAsStory,
+            getString(R.string.game_settings) to {
+                startActivity(android.content.Intent(this, GameSettingsActivity::class.java))
+            },
+            getString(if (fullscreen) R.string.menu_fullscreen_off else R.string.menu_fullscreen_on) to {
+                AppSettings.setFullscreen(this, !fullscreen)
+                applyFullscreen(!fullscreen)
+            },
+            getString(R.string.game_quit) to ::confirmQuit,
         )
         AlertDialog.Builder(this)
             .setTitle(R.string.game_menu_title)
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showDiary()
-                    1 -> saveNamedSlot()
-                    2 -> saveAsStory()
-                    3 -> startActivity(android.content.Intent(this, GameSettingsActivity::class.java))
-                    4 -> {
-                        AppSettings.setFullscreen(this, !fullscreen)
-                        applyFullscreen(!fullscreen)
-                    }
-                    5 -> confirmQuit()
-                }
-            }
+            .setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }
             .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+
+    /** The quick way back: from any room of a building to the map in front of its entrance. */
+    private fun leaveBuilding(tile: Pair<Int, Int>) {
+        if (busy) return
+        rememberPlayerTile()
+        Sfx.play(this, Sfx.DOOR)
+        enterOutdoor(tile)
+        comment(getString(R.string.outdoor_entered))
+        autosave()
     }
 
     /** The diary: stages done, the current goal, what the player learned and from whom. */
@@ -838,5 +876,8 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
     companion object {
         const val EXTRA_SAVE_ID = "saveId"
         private const val RECENT_COMMENTS = 3
+
+        /** Props a carried item is put into rather than used on. */
+        private val CONTAINERS = setOf(PropType.KISTE, PropType.TRUHE, PropType.FASS, PropType.KESSEL)
     }
 }

@@ -10,6 +10,7 @@ import com.appsonar.thellmadventure.gen.PlanTags
 import com.appsonar.thellmadventure.world.Building
 import com.appsonar.thellmadventure.world.Door
 import com.appsonar.thellmadventure.world.Frame
+import com.appsonar.thellmadventure.world.Interiors
 import com.appsonar.thellmadventure.world.Room
 import org.json.JSONObject
 
@@ -29,11 +30,13 @@ object RoomGenApi {
                 "Der Spieler durchschreitet die Tür „${door.label}“ (Wand ${door.wall.name}) " +
                     "von ${originRoom.id} ${originRoom.name}."
             )
-            appendLine("Erfinde den Raum dahinter (raum). Mindestens eine weitere Tür darf ins Ungewisse führen.")
+            append("Erfinde den Raum dahinter (raum). ")
         }
         val behind = save.world.doorKey(originRoom.id, door)
-        return request(context, save, user, behind) { json, tags ->
-            build(json, save, origin = originRoom to door, outside = null, tags).also {
+        val building = Interiors.buildingOf(save.world, originRoom.id)
+        val allowed = Interiors.newDoorsAllowed(save.world, building, door)
+        return request(context, save, user + doorRule(allowed), behind, allowed) { json, tags ->
+            build(json, save, origin = originRoom to door, outside = null, tags, allowed).also {
                 door.targetRoomId = it.id
                 save.world.addFact("${it.id} ${it.name} entdeckt hinter ${originRoom.id}.${door.wall.name}")
             }
@@ -51,17 +54,25 @@ object RoomGenApi {
                 "Der Spieler betritt das Gebäude „${building.name}“ " +
                     "(${building.style.name.lowercase()}, ${building.w}×${building.h} Grundriss) von draußen."
             )
-            appendLine(
+            append(
                 "Erfinde den Innenraum (raum), passend zum Äußeren. Die Tür nach draußen liegt an der " +
-                    "Südwand und existiert bereits – weitere Türen dürfen ins Ungewisse führen."
+                    "Südwand und existiert bereits. "
             )
         }
-        return request(context, save, user, building.id) { json, tags ->
-            build(json, save, origin = null, outside = building, tags).also {
+        val allowed = Interiors.newDoorsAllowed(save.world, building, null)
+        return request(context, save, user + doorRule(allowed), building.id, allowed) { json, tags ->
+            build(json, save, origin = null, outside = building, tags, allowed).also {
                 building.targetRoomId = it.id
                 save.world.addFact("${it.id} ${it.name} – das Innere von ${building.id} (${building.name})")
             }
         }
+    }
+
+    /** How many doors into the unknown the new room may have – a building is not a labyrinth. */
+    private fun doorRule(allowed: Int): String = when {
+        allowed == Int.MAX_VALUE -> "Mindestens eine weitere Tür darf ins Ungewisse führen.\n"
+        allowed <= 0 -> "Dies ist der letzte Raum dieses Gebäudes: keine Tür ins Ungewisse, nur die zurück.\n"
+        else -> "Das Gebäude hat noch Platz für $allowed weitere Räume: höchstens $allowed Türen ins Ungewisse.\n"
     }
 
     /** Shared flow: build the prompt, one attempt, one retry with feedback. */
@@ -70,9 +81,10 @@ object RoomGenApi {
         save: GameSave,
         userIntro: String,
         behind: String,
+        allowed: Int,
         buildFrom: (JSONObject, PlanTags) -> Room,
     ): Room {
-        val placements = PlotPlacer.nextBindings(save, PlotPlacer.PlaceKind.ROOM, behind)
+        val placements = PlotPlacer.nextBindings(save, PlotPlacer.PlaceKind.ROOM, behind, newDoorsAllowed = allowed)
 
         val system = buildString {
             appendLine(
@@ -119,6 +131,7 @@ object RoomGenApi {
         origin: Pair<Room, Door>?,
         outside: Building?,
         tags: PlanTags,
+        allowed: Int,
     ): Room {
         val world = save.world
         // Without an enforced schema the room sometimes sits directly at the top level.
@@ -131,6 +144,7 @@ object RoomGenApi {
             origin = origin,
             outsideId = outside?.let { "$WORLD_PREFIX${it.id}" },
             tags = tags,
+            maxNewDoors = allowed,
         )
         world.addRoom(room)
         PlotPlacer.settle(save, PlotPlacer.Place.InRoom(room), tags)
@@ -150,7 +164,9 @@ object RoomGenApi {
     /** The rule for every place prompt: promise only what exists. */
     internal const val PLACE_RULE =
         "Hinweise, Andeutungen und Beschriftungen nur auf Dinge, die es gibt: Elemente des roten Fadens, die schon " +
-            "stehen oder hier platziert werden, und Dinge aus dem Zustand unten. Füllinhalte versprechen nichts."
+            "stehen oder hier platziert werden, und Dinge aus dem Zustand unten. Füllinhalte versprechen nichts. " +
+            "Höchstens EIN Hinweis-Ding (Schild, Notiz, Inschrift) je Ort, nie ein Hinweis, den es anderswo schon " +
+            "gibt (siehe Zustand und Fakten), und ein Hinweis sagt, wo das Gesuchte zu finden ist."
 
     /** Prefix of a door target that leads outside: `welt:<buildingId>`. */
     const val WORLD_PREFIX = "welt:"

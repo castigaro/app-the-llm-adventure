@@ -101,6 +101,9 @@ class IsoView @JvmOverloads constructor(
     /** Lookup function for characters (from the WorldState). */
     var npcProvider: (String) -> Npc? = { null }
 
+    /** true while the player holds an item: a tap then prefers an object over a figure. */
+    var itemSelected: () -> Boolean = { false }
+
     private var scene: Scene? = null
 
     // Player position in continuous tile coordinates (centre = i+0.5).
@@ -334,24 +337,9 @@ class IsoView @JvmOverloads constructor(
     }
 
     private fun tapRoom(r: Room, wx: Float, wy: Float) {
-        // Characters first (they stand "in front of" props of equal rank). With
-        // several hits, not the frontmost one wins but the one closest to the
-        // tap point – otherwise a front prop with its tall hit box
-        // swallows taps on things/tiles behind it.
-        val npc = r.npcIds.mapNotNull { npcProvider(it) }
-            .filter { hitsTile(it.tx, it.ty, wx, wy) }
-            .minByOrNull { hitDistance(it.tx, it.ty, wx, wy) }
-        if (npc != null) {
-            approachNpc(npc)
-            return
-        }
-
-        val prop = r.props
-            .filter { hitsTile(it.tx, it.ty, wx, wy) }
-            .minByOrNull { hitDistance(it.tx, it.ty, wx, wy) }
-        if (prop != null) {
-            approachProp(prop)
-            return
+        when (val hit = pickEntity(r.npcIds.mapNotNull { npcProvider(it) }, r.props, wx, wy, itemSelected())) {
+            is Npc -> return approachNpc(hit)
+            is Prop -> return approachProp(hit)
         }
 
         val tile = IsoMath.pickTile(wx, wy, r.w, r.h) ?: return
@@ -365,21 +353,10 @@ class IsoView @JvmOverloads constructor(
         val parcelList = map.parcels.values.toList()
         val buildingList = map.buildings.values.toList()
 
-        val npc = parcelList.asSequence()
-            .flatMap { it.npcIds.asSequence() }.mapNotNull { npcProvider(it) }
-            .filter { hitsTile(it.tx, it.ty, wx, wy) }
-            .minByOrNull { hitDistance(it.tx, it.ty, wx, wy) }
-        if (npc != null) {
-            approachNpc(npc)
-            return
-        }
-
-        val prop = parcelList.asSequence().flatMap { it.props.asSequence() }
-            .filter { hitsTile(it.tx, it.ty, wx, wy) }
-            .minByOrNull { hitDistance(it.tx, it.ty, wx, wy) }
-        if (prop != null) {
-            approachProp(prop)
-            return
+        val npcs = parcelList.flatMap { it.npcIds }.mapNotNull { npcProvider(it) }
+        when (val hit = pickEntity(npcs, parcelList.flatMap { it.props }, wx, wy, itemSelected())) {
+            is Npc -> return approachNpc(hit)
+            is Prop -> return approachProp(hit)
         }
 
         val building = buildingList.firstOrNull { hitsBuilding(it, wx, wy) }
@@ -402,20 +379,6 @@ class IsoView @JvmOverloads constructor(
         walkTo(tile, frontier?.let { Goal.ToFog(it.first, it.second) })
     }
 
-    /** Hit box of an entity on tile (tx,ty) in world coordinates (incl. height). */
-    private fun hitsTile(tx: Int, ty: Int, wx: Float, wy: Float, heightTiles: Float = HIT_HEIGHT): Boolean {
-        val cx = IsoMath.tileCenterX(tx, ty)
-        val cy = IsoMath.tileCenterY(tx, ty)
-        return abs(wx - cx) <= IsoMath.TILE_W * 0.35f &&
-            wy >= cy - IsoMath.TILE_H * heightTiles && wy <= cy + IsoMath.TILE_H * 0.45f
-    }
-
-    /** Distance of the tap point to the visible sprite centre of an entity. */
-    private fun hitDistance(tx: Int, ty: Int, wx: Float, wy: Float): Float {
-        val cx = IsoMath.tileCenterX(tx, ty)
-        val cy = IsoMath.tileCenterY(tx, ty) - IsoMath.TILE_H * 0.5f
-        return hypot(wx - cx, wy - cy)
-    }
 
     /** Hit box of a building: all footprint tiles, raised by the body. */
     private fun hitsBuilding(b: Building, wx: Float, wy: Float): Boolean {
@@ -946,7 +909,35 @@ class IsoView @JvmOverloads constructor(
         return CachedPicture(picture, minWx - pad, minWy - pad)
     }
 
-    private companion object {
+    companion object {
+        /**
+         * What a tap at world point (wx,wy) hits. Characters first (they stand
+         * "in front of" props of equal rank) – unless the player holds an item,
+         * then an object first. With several hits, not the frontmost one wins
+         * but the one closest to the tap point – otherwise a front prop with its
+         * tall hit box swallows taps on things behind it.
+         */
+        fun pickEntity(npcs: List<Npc>, props: List<Prop>, wx: Float, wy: Float, itemSelected: Boolean): Any? {
+            val npc = npcs.filter { hitsTile(it.tx, it.ty, wx, wy) }.minByOrNull { hitDistance(it.tx, it.ty, wx, wy) }
+            val prop = props.filter { hitsTile(it.tx, it.ty, wx, wy) }.minByOrNull { hitDistance(it.tx, it.ty, wx, wy) }
+            return if (itemSelected) prop ?: npc else npc ?: prop
+        }
+
+        /** Hit box of an entity on tile (tx,ty) in world coordinates (incl. height). */
+        private fun hitsTile(tx: Int, ty: Int, wx: Float, wy: Float, heightTiles: Float = HIT_HEIGHT): Boolean {
+            val cx = IsoMath.tileCenterX(tx, ty)
+            val cy = IsoMath.tileCenterY(tx, ty)
+            return abs(wx - cx) <= IsoMath.TILE_W * 0.35f &&
+                wy >= cy - IsoMath.TILE_H * heightTiles && wy <= cy + IsoMath.TILE_H * 0.45f
+        }
+
+        /** Distance of the tap point to the visible sprite centre of an entity. */
+        private fun hitDistance(tx: Int, ty: Int, wx: Float, wy: Float): Float {
+            val cx = IsoMath.tileCenterX(tx, ty)
+            val cy = IsoMath.tileCenterY(tx, ty) - IsoMath.TILE_H * 0.5f
+            return hypot(wx - cx, wy - cy)
+        }
+
         /** Vertical extent of the hit box in tile heights (sprites are tall). */
         const val HIT_HEIGHT = 1.15f
 

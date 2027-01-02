@@ -7,9 +7,14 @@ import com.appsonar.thellmadventure.gen.Slot
 import com.appsonar.thellmadventure.world.Door
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Limits
+import com.appsonar.thellmadventure.world.Lock
+import com.appsonar.thellmadventure.world.Npc
 import com.appsonar.thellmadventure.world.OutdoorMap
 import com.appsonar.thellmadventure.world.Parcel
+import com.appsonar.thellmadventure.world.Plot
 import com.appsonar.thellmadventure.world.PlotFixtures
+import com.appsonar.thellmadventure.world.Prop
+import com.appsonar.thellmadventure.world.PropType
 import com.appsonar.thellmadventure.world.Room
 import com.appsonar.thellmadventure.world.Wall
 import com.appsonar.thellmadventure.world.WorldState
@@ -229,19 +234,82 @@ class PlotPlacerTest {
     }
 
     @Test
-    fun `a forced place is the generated place itself`() {
+    fun `a forced place is the generated parcel itself`() {
         val scene = scene()
         val world = scene.save.world
         world.plot!!.progress.revealed.add("O1")
-        val placements = PlotPlacer.nextBindings(scene.save, PlotPlacer.PlaceKind.ROOM)
+        val placements = PlotPlacer.nextBindings(scene.save, PlotPlacer.PlaceKind.PARCEL)
         assertNotNull(placements.singleOrNull { it.planId == "O1" && it.slot == Slot.PLACE })
 
-        val room = emptyRoom(world)
+        world.outdoor = OutdoorMap()
+        val parcel = Parcel(world.nextId("g"), 1, 0, "Wiese").also { world.outdoor!!.addParcel(it) }
         val tags = PlanTags(listOf(Placement("O1", "Turmkammer", "", Slot.PLACE, true)))
-        PlotPlacer.settle(scene.save, PlotPlacer.Place.InRoom(room), tags)
+        PlotPlacer.settle(scene.save, PlotPlacer.Place.InParcel(parcel), tags)
 
-        assertEquals(room.id, world.plot!!.bindings["O1"])
-        assertEquals("Turmkammer", room.name)
+        assertEquals(parcel.id, world.plot!!.bindings["O1"])
+        assertEquals("Turmkammer", parcel.name)
+    }
+
+    @Test
+    fun `a plot place is never offered to a room`() {
+        val scene = scene()
+        val world = scene.save.world
+        world.plot!!.progress.revealed.add("O1")
+
+        assertTrue(PlotPlacer.nextBindings(scene.save, PlotPlacer.PlaceKind.ROOM).none { it.slot == Slot.PLACE })
+        // Not even as the content behind an opened entrance: the room behind stays a room.
+        val fixture = world.plot!!
+        val plot = Plot(
+            fixture.elements,
+            fixture.locks.map { if (it.id == "L1") Lock(it.id, it.kind, it.name, it.opener, listOf("O1")) else it },
+            fixture.recipes, fixture.stages, fixture.secrets, fixture.finale, fixture.start,
+            fixture.progress, fixture.bindings,
+        )
+        world.plot = plot
+        val door = scene.room.doors.single()
+        plot.bindings["L1"] = world.doorKey(scene.room.id, door)
+        plot.progress.opened.add("L1")
+        val behind = PlotPlacer.nextBindings(scene.save, PlotPlacer.PlaceKind.ROOM, scene.save.world.doorKey(scene.room.id, door))
+        assertTrue(behind.none { it.planId == "O1" })
+    }
+
+    @Test
+    fun `no entrance lock is asked of a room without budget for a room behind`() {
+        val scene = scene()
+        scene.save.world.plot!!.progress.stageIndex = 4
+
+        val open = PlotPlacer.nextBindings(scene.save, PlotPlacer.PlaceKind.ROOM, newDoorsAllowed = 1)
+        assertTrue(open.any { it.planId == "L1" && it.slot == Slot.ENTRANCE_LOCK })
+        val full = PlotPlacer.nextBindings(scene.save, PlotPlacer.PlaceKind.ROOM, newDoorsAllowed = 0)
+        assertTrue(full.none { it.slot == Slot.ENTRANCE_LOCK })
+        assertTrue("the finale's fire still comes", full.any { it.planId == "X1" })
+    }
+
+    @Test
+    fun `a figure never stands in front of a plot object`() {
+        val scene = scene()
+        val world = scene.save.world
+        val room = emptyRoom(world)
+        val fire = Prop(world.nextId("p"), PropType.KAMIN, 3, 2, name = "Leuchtfeuer").also(room.props::add)
+        world.plot!!.bindings["X1"] = fire.id
+        // The AI put a figure straight in front of the fire.
+        val guard = Npc(world.nextId("n"), "Wächter", roomId = room.id, tx = 4, ty = 3).also {
+            world.addNpc(it)
+            room.npcIds.add(it.id)
+        }
+
+        PlotPlacer.settle(scene.save, PlotPlacer.Place.InRoom(room), PlanTags(listOf(
+            Placement("F1", "Alte Fischerin", "Sie hat den Turm noch brennen sehen und erzählt gern davon.", Slot.FIGURE, true),
+        )))
+
+        val covering = PlotPlacer.coveringTiles(fire.tx, fire.ty)
+        assertEquals(setOf(4 to 3, 4 to 2, 3 to 3), covering)
+        val fisher = world.npcs[world.plot!!.bindings["F1"]]!!
+        listOf(guard, fisher).forEach { npc ->
+            assertFalse("${npc.name} hides the fire", (npc.tx to npc.ty) in covering)
+            assertTrue(room.walkable(npc.tx, npc.ty))
+        }
+        assertFalse(guard.tx == fisher.tx && guard.ty == fisher.ty)
     }
 
     @Test

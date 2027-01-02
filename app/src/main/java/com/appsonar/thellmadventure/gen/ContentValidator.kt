@@ -56,7 +56,8 @@ object ContentValidator {
      * [outsideId]/[outsideLabel] instead enforce a back door to the
      * outside (south wall) – for building interiors of the outdoor map.
      * [tags] say which plot elements this room may realise; doors and
-     * containers are locked only as plot locks.
+     * containers are locked only as plot locks. [maxNewDoors] caps the doors
+     * into the unknown (the building's room budget); the way back always stays.
      */
     fun buildRoom(
         json: JSONObject,
@@ -65,6 +66,7 @@ object ContentValidator {
         outsideId: String? = null,
         outsideLabel: String = "Nach draußen",
         tags: PlanTags = PlanTags(),
+        maxNewDoors: Int = Int.MAX_VALUE,
     ): Room {
         val w = json.optInt("breite", Limits.MIN_ROOM_W).coerceIn(Limits.MIN_ROOM_W, Limits.MAX_ROOM_W)
         val h = json.optInt("hoehe", Limits.MIN_ROOM_H).coerceIn(Limits.MIN_ROOM_H, Limits.MAX_ROOM_H)
@@ -123,8 +125,14 @@ object ContentValidator {
                 )
             }
         }
-        if (room.doors.isEmpty()) {
+        if (room.doors.isEmpty() && maxNewDoors > 0) {
             room.doors.add(Door(Wall.N, w / 2, targetRoomId = null, label = "Tür"))
+        }
+        // The building has room for only so many more rooms: doors tagged for the plot go first.
+        val unexplored = room.doors.filter { it.targetRoomId == null }
+        if (unexplored.size > maxNewDoors) {
+            val keep = unexplored.sortedByDescending { !doorTags[it].isNullOrBlank() }.take(maxNewDoors).toSet()
+            room.doors.removeAll { it.targetRoomId == null && it !in keep }
         }
         // Only a plot lock stays locked, and never the way back.
         room.doors.forEach { door ->

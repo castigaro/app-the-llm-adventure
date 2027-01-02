@@ -2,6 +2,7 @@ package com.appsonar.thellmadventure.gen
 
 import com.appsonar.thellmadventure.data.GameSave
 import com.appsonar.thellmadventure.game.Effect
+import com.appsonar.thellmadventure.game.GameEngine
 import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.Npc
 import com.appsonar.thellmadventure.world.Prop
@@ -115,5 +116,30 @@ class WhitelistCatalogTest {
         val withItem = WhitelistCatalog.resolve(save, listOf("erhalte:i5"), emptySet(), newItemId = "i5")
         assertEquals(1, withItem.size)
         assertTrue(withItem.first() is Effect.GiveItemToPlayer)
+    }
+
+    @Test
+    fun `a figure lets a planned use happen only while it is open, carried and in its place`() {
+        val world = WorldState()
+        val tower = Room("r1", "Turm", 8, 6).also(world::addRoom)
+        val fire = Prop("p1", PropType.KAMIN, 2, 1, "Leuchtfeuer").also(tower.props::add)
+        world.addRoom(Room("r2", "Keller", 6, 4))
+        val keeper = Npc("n1", "Wärter", "r1", 4, 3).also(world::addNpc)
+        val cellarChild = Npc("n2", "Kellerkind", "r2", 2, 2).also(world::addNpc)
+        world.plot = com.appsonar.thellmadventure.world.PlotFixtures.plot().also { it.bindings["X1"] = fire.id }
+        val save = GameSave(name = "T", world = world, roomId = "r1")
+
+        assertTrue("nothing carried", WhitelistCatalog.forDialog(save, keeper).none { it.startsWith("benutze:") })
+        Item("i5", "Gefüllte Laterne", holder = Item.HOLDER_INVENTORY).also(world::addItem)
+        val allowed = WhitelistCatalog.forDialog(save, keeper).toSet()
+        assertTrue("benutze:i5@p1" in allowed)
+        assertTrue("not from another place", WhitelistCatalog.forDialog(save, cellarChild).none { it.startsWith("benutze:") })
+
+        val effects = WhitelistCatalog.resolve(save, listOf("benutze:i5@p1", "benutze:i9@p1"), allowed)
+        val use = effects.single() as Effect.UseItemOn
+        assertEquals("i5", use.itemId)
+        assertEquals("p1", use.targetId)
+        GameEngine.apply(save, effects)
+        assertTrue("done is no longer offered", WhitelistCatalog.forDialog(save, keeper).none { it.startsWith("benutze:") })
     }
 }

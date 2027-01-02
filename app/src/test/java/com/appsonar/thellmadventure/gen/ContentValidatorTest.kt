@@ -199,6 +199,26 @@ class ContentValidatorTest {
         assertNull(ContentValidator.buildMelody(JSONObject().put("akkorde", JSONArray()), world))
     }
 
+    @Test
+    fun `the room budget drops doors into the unknown, plot doors last, never the way back`() {
+        val world = WorldState()
+        val origin = Room("r1", "Halle", 8, 6)
+        val door = Door(Wall.O, 3)
+        val json = roomJson {
+            put("tueren", JSONArray().put(doorJson("n", 4)).put(doorJson("s", 2).put("planId", "L1").put("verschlossen", true)))
+        }
+        val tags = PlanTags(listOf(Placement("L1", "Turmtür", "", Slot.ENTRANCE_LOCK, forced = false)))
+
+        val one = ContentValidator.buildRoom(json, world, origin = origin to door, tags = tags, maxNewDoors = 1)
+        val open = one.doors.filter { it.targetRoomId == null }
+        assertEquals(listOf(Wall.S), open.map { it.wall })
+        assertTrue(open.single().locked)
+        assertEquals("r1", one.doors.single { it.wall == Wall.W }.targetRoomId)
+
+        val full = ContentValidator.buildRoom(roomJson {}, world, origin = origin to door, maxNewDoors = 0)
+        assertEquals(listOf("r1"), full.doors.map { it.targetRoomId })
+    }
+
     private fun prop(type: String, tx: Int, ty: Int): JSONObject = JSONObject().apply {
         put("typ", type)
         put("tx", tx)

@@ -227,6 +227,31 @@ class DialogApiTest {
     }
 
     @Test
+    fun `a figure may let the player do a planned use with a carried item`() {
+        val (save, npc) = saveWithNpc("Wirtin")
+        val room = save.world.room("r1")!!
+        val fire = com.appsonar.thellmadventure.world.Prop("p1", com.appsonar.thellmadventure.world.PropType.KAMIN, 2, 1, "Leuchtfeuer")
+        room.props.add(fire)
+        save.world.plot = PlotFixtures.plot().also { it.bindings["X1"] = fire.id }
+        server.enqueue(say("Nur zu, stell sie hinein.", "benutze:i5@p1"))
+        server.enqueue(say("Nur zu, stell sie hinein.", "benutze:i5@p1"))
+
+        val before = DialogApi.turn(context, save, npc, chosenOption = "Darf ich ans Feuer?")
+        assertFalse("nothing carried, nothing offered", "benutze:" in system())
+        assertTrue(before.effects.none { it is Effect.UseItemOn })
+
+        save.world.addItem(Item("i5", "Gefüllte Laterne", holder = Item.HOLDER_INVENTORY))
+        val turn = DialogApi.turn(context, save, npc, chosenOption = "Darf ich ans Feuer?")
+
+        assertEquals("the carried item is not met by the cached answer", 2, server.requestCount)
+        val prompt = system()
+        assertTrue(prompt, "„Gefüllte Laterne“ bei sich und kann es hier an „Leuchtfeuer“ benutzen" in prompt)
+        assertTrue(prompt, "benutze:i5@p1" in prompt)
+        val use = turn.effects.filterIsInstance<Effect.UseItemOn>().single()
+        assertEquals("p1", use.targetId)
+    }
+
+    @Test
     fun `knowledge of a later stage stays unsaid`() {
         val (save, npc) = plotFigure(hintStage = 1)
         server.enqueue(say("Das erzähle ich dir ein andermal.", "wissen:W1"))
