@@ -35,4 +35,21 @@ class AppSettingsActivityTest {
         assertEquals(ModelRoles.SAME_AS_PLANNER, AppSettings.narratorModel(activity, ProviderSettings.PROVIDER_ANTHROPIC))
         controller.pause().stop().destroy()
     }
+
+    @Test
+    fun `a retired narrator model checks its successor`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        ProviderSettings.save(
+            context,
+            primaryProvider = ProviderSettings.PROVIDER_OPENAI,
+            anthropicKey = "", anthropicModel = "claude-sonnet-5-6", anthropicEnabled = false,
+            openaiKey = "sk-o", openaiModel = "gpt-6.2-sol", openaiEnabled = true,
+        )
+        AppSettings.setNarratorModel(context, ProviderSettings.PROVIDER_OPENAI, "gpt-4o-mini")
+        val controller = Robolectric.buildActivity(AppSettingsActivity::class.java).setup()
+        val group = controller.get().findViewById<RadioGroup>(R.id.narratorChoices)
+
+        assertEquals("gpt-6-luna", group.findViewById<RadioButton>(group.checkedRadioButtonId).tag)
+        controller.pause().stop().destroy()
+    }
 }

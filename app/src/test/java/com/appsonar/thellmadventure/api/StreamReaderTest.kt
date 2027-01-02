@@ -39,6 +39,17 @@ class StreamReaderTest {
     }
 
     @Test
+    fun `a stream cut off before its stop reason is an interruption`() {
+        val cut = StreamFixtures.anthropic("""{"titel": "Das Licht"}""").substringBefore("event: message_delta")
+        val openAiCut = StreamFixtures.openAi("""{"titel": "Das Licht"}""").substringBefore("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"")
+
+        listOf({ StreamReader.anthropic(lines(cut)) }, { StreamReader.openAi(lines(openAiCut)) }).forEach { read ->
+            val error = runCatching { read() }.exceptionOrNull() as? StreamReader.StreamError
+            assertEquals(StreamReader.INCOMPLETE, error?.type)
+        }
+    }
+
+    @Test
     fun `an OpenAI stream joins the deltas and reads the usage chunk`() {
         val answer = StreamReader.openAi(lines(StreamFixtures.openAi("""{"titel": "Das Licht"}""")))
 

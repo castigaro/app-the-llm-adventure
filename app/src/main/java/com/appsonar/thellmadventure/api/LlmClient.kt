@@ -417,7 +417,8 @@ object LlmClient {
     private val TRANSIENT_CODES = setOf(429, 500, 502, 503, 529)
 
     /** Error types inside a stream for which a retry is worthwhile. */
-    private val TRANSIENT_STREAM_ERRORS = setOf("overloaded_error", "rate_limit_error", "api_error", "server_error")
+    private val TRANSIENT_STREAM_ERRORS =
+        setOf("overloaded_error", "rate_limit_error", "api_error", "server_error", StreamReader.INCOMPLETE)
     private const val MAX_TRANSIENT_ATTEMPTS = 3
 
     /** Extracts the JSON object from the model answer (tolerates ``` fences and running text). */

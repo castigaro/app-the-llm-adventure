@@ -378,6 +378,21 @@ class LlmClientTest {
     }
 
     @Test
+    fun `a stream cut off before its end is retried like an overload`() {
+        useAnthropic("claude-sonnet-5-6")
+        server.enqueue(sse(StreamFixtures.anthropic("""{"ok": true}""").substringBefore("event: message_delta")))
+        server.enqueue(sse(StreamFixtures.anthropic("""{"ok": true}""")))
+
+        val text = LlmClient.chat(
+            context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")),
+            1024, effort = com.appsonar.common.llm.LlmRequestParams.Effort.HIGH,
+        )
+
+        assertEquals("""{"ok": true}""", text)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun `an OpenAI high effort call streams too`() {
         useOpenAi("gpt-6.2-sol")
         server.enqueue(sse(StreamFixtures.openAi("""{"ok": true}""")))

@@ -25,15 +25,15 @@ object ModelRoles {
     fun narratorChoices(provider: String): List<String> =
         listOf(SAME_AS_PLANNER) + (ModelSet.CURRENT.suggestions(provider) + defaultNarrator(provider)).distinct()
 
-    /** The stored narrator choice for [provider], its default if none was made. */
-    fun narratorChoice(context: Context, provider: String): String =
-        AppSettings.narratorModel(context, provider).ifBlank { defaultNarrator(provider) }
+    /** The narrator choice for [provider]: stored (a retired id as its successor), its default if none was made. */
+    fun narratorChoice(context: Context, provider: String): String {
+        val stored = AppSettings.narratorModel(context, provider).ifBlank { return defaultNarrator(provider) }
+        return if (stored == SAME_AS_PLANNER) stored else ModelSet.CURRENT.resolve(provider, stored)
+    }
 
     /** The model id [role] uses with the active [config]. */
     fun model(context: Context, config: ProviderSettings.ActiveConfig, role: Role): String = when (role) {
         Role.PLANNER -> config.model
-        Role.NARRATOR -> narratorChoice(context, config.provider).let { choice ->
-            if (choice == SAME_AS_PLANNER) config.model else ModelSet.CURRENT.resolve(config.provider, choice)
-        }
+        Role.NARRATOR -> narratorChoice(context, config.provider).let { if (it == SAME_AS_PLANNER) config.model else it }
     }
 }

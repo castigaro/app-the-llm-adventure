@@ -77,5 +77,6 @@ class ModelRolesTest {
         AppSettings.setNarratorModel(context, ProviderSettings.PROVIDER_OPENAI, "gpt-4o-mini")
 
         assertEquals("gpt-6-luna", ModelRoles.model(context, config, ModelRoles.Role.NARRATOR))
+        assertEquals("the settings list checks the successor", "gpt-6-luna", ModelRoles.narratorChoice(context, ProviderSettings.PROVIDER_OPENAI))
     }
 }

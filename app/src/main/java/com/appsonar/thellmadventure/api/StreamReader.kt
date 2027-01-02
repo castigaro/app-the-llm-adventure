@@ -22,6 +22,9 @@ object StreamReader {
     /** An error event inside the stream; [type] is the provider's error type. */
     class StreamError(val type: String, message: String) : IOException(message)
 
+    /** Error type of a stream that ended before its stop reason – an interruption, not an answer. */
+    const val INCOMPLETE = "incomplete_stream"
+
     /** Anthropic Messages API stream (`message_start` … `message_stop`). */
     fun anthropic(lines: Iterator<String>): Answer {
         val texts = sortedMapOf<Int, StringBuilder>()
@@ -30,6 +33,7 @@ object StreamReader {
         var output = 0L
         var cacheWrite = 0L
         var cacheRead = 0L
+        var stopped = false
         for (data in events(lines)) {
             val json = JSONObject(data)
             when (json.optString("type")) {
@@ -48,15 +52,22 @@ object StreamReader {
                     }
                 }
                 "message_delta" -> {
-                    json.optJSONObject("delta")?.optString("stop_reason")?.takeIf { it.isNotBlank() && it != "null" }?.let { stop = it }
+                    json.optJSONObject("delta")?.optString("stop_reason")?.takeIf { it.isNotBlank() && it != "null" }?.let {
+                        stop = it
+                        stopped = true
+                    }
                     json.optJSONObject("usage")?.let { output = it.optLong("output_tokens", output) }
                 }
                 "error" -> json.optJSONObject("error").let { error ->
                     throw StreamError(error?.optString("type").orEmpty(), error?.optString("message").orEmpty())
                 }
-                "message_stop" -> break
+                "message_stop" -> {
+                    stopped = true
+                    break
+                }
             }
         }
+        if (!stopped) throw StreamError(INCOMPLETE, "Antwort abgebrochen")
         val text = texts.values.lastOrNull()?.toString().orEmpty().trim()
         return Answer(text, stop, input, output, cacheWrite, cacheRead)
     }
@@ -82,6 +93,7 @@ object StreamReader {
                 output = usage.optLong("completion_tokens", output)
             }
         }
+        if (finish == "?") throw StreamError(INCOMPLETE, "Antwort abgebrochen")
         return Answer(text.toString().trim(), finish, input, output)
     }
 
