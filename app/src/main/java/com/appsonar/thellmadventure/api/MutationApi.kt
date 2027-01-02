@@ -48,19 +48,25 @@ object MutationApi {
         }
 
         val allowed = WhitelistCatalog.forMutation(save, placeId, prop, withItem)
-        val system = buildString {
+        // Stable first (cached across all interactions of the run), the state and this case after it.
+        val stable = buildString {
             appendLine(
                 "Du bist der Spielleiter eines deutschsprachigen Adventures und beurteilst EINE " +
                     "Objekt-Interaktion. Antworte NUR mit JSON: " +
                     "{\"text\": \"…\", \"erfolg\": true/false, \"effekte\": [\"…\"]}."
             )
-            appendLine(StateDigest.build(save))
-            appendLine()
             appendLine("REGELN:")
             appendLine("- text: 1-2 Sätze, was geschieht (auch bei Misserfolg atmosphärisch).")
             appendLine("- text nennt Figuren, Orte und Dinge beim Namen, nie mit ihrer ID.")
-            appendLine("- effekte: nur IDs aus dieser Liste (leer erlaubt): ${allowed.joinToString(", ")}")
-            appendLine("  fakt:<text> für einen Merksatz ist immer erlaubt. Bleib im Rahmen der Story.")
+            appendLine("- effekte: nur IDs aus der Liste unten (leer erlaubt); fakt:<text> für einen Merksatz ist immer erlaubt.")
+            appendLine("Bleib im Rahmen der Story.")
+            appendLine()
+            append(StateDigest.header(save))
+        }
+        val dynamic = buildString {
+            appendLine(StateDigest.body(save))
+            appendLine()
+            appendLine("ERLAUBTE EFFEKTE: ${allowed.joinToString(", ")}")
             if (planned != null) {
                 appendLine(
                     "- AUSGANG (vom Spiel entschieden): Diese Verwendung gelingt – sie ist ein geplanter Schritt " +
@@ -79,14 +85,17 @@ object MutationApi {
                         "sich, niemand verrät etwas Neues, kein Gegenstand entsteht oder verschwindet."
                 )
             }
-        }
+        }.trimEnd()
         val action = if (withItem != null) {
             "Der Spieler benutzt „${withItem.name}“ (${withItem.id}) mit „${prop.name}“ (${prop.id})."
         } else {
             "Der Spieler benutzt „${prop.name}“ (${prop.id})."
         }
         val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, action))
-        val raw = LlmClient.chat(context, system, turns, maxTokens = 1024, schema = Schemas.mutation())
+        val raw = LlmClient.chat(
+            context, ModelRoles.Role.NARRATOR, LlmClient.Prompt(stable, dynamic), turns,
+            maxTokens = 1024, schema = Schemas.mutation(),
+        )
         val json = LlmClient.extractJson(raw)
 
         val text = PlayerText.withoutIds(json.optString("text")).ifBlank { "Nichts geschieht." }.take(300)

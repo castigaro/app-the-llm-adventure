@@ -73,6 +73,10 @@
     <string name="game_menu">Menü</string>
     <string name="game_menu_title">Spielmenü</string>
     <string name="menu_diary">Tagebuch</string>
+    <string name="narrator_title">Modell für Gespräche</string>
+    <string name="narrator_hint">Figuren, Aktionen und die Werkbank nutzen dieses Modell. Geschichte, Fragen und Orte plant das oben gewählte Modell.</string>
+    <string name="narrator_same_as_planner">Wie Planer</string>
+    <string name="narrator_default">%1$s (Standard)</string>
     <string name="diary_title">Tagebuch</string>
     <string name="diary_done">Geschafft</string>
     <string name="diary_now">Jetzt</string>

@@ -72,6 +72,7 @@ class IntakeApiTest {
         assertTrue(result.all { it.options.size == 3 })
         assertEquals("Richtung 2.3", result[1].options[2].direction)
         val request = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("the planner writes the questions", "claude-sonnet-5-6", request.getString("model"))
         assertTrue(request.getJSONObject("output_config").has("format"))
         // Low effort: a quick answer without a large thinking reserve.
         assertEquals("low", request.getJSONObject("output_config").getString("effort"))

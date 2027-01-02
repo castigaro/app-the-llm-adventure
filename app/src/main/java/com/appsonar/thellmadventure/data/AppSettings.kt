@@ -58,6 +58,17 @@ object AppSettings {
         prefs(context).edit().putBoolean("ttsEnabled", enabled).apply()
     }
 
+    /**
+     * The narrator model chosen for [provider] ("" = default, see
+     * `ModelRoles`); kept per provider, so switching keeps each choice.
+     */
+    fun narratorModel(context: Context, provider: String): String =
+        prefs(context).getString("narratorModel.$provider", "").orEmpty()
+
+    fun setNarratorModel(context: Context, provider: String, model: String) {
+        prefs(context).edit().putString("narratorModel.$provider", model).apply()
+    }
+
     /** Default for the fullscreen mode of the game screen. */
     fun isFullscreen(context: Context): Boolean =
         prefs(context).getBoolean("fullscreen", false)

@@ -62,35 +62,41 @@ object DialogApi {
         val allowed = WhitelistCatalog.forDialog(save, npc)
         val mayCreate = mayCreate(save, npc)
 
-        val system = buildString {
+        // Stable first (cached across all dialogues of the run), the figure and the state after it.
+        val stable = buildString {
             appendLine(
                 "Du spielst eine Figur in einem deutschsprachigen Adventure und antwortest " +
-                    "NUR mit einem JSON-Objekt: {\"sag\": \"…\", \"optionen\": [\"…\"], \"effekte\": [\"…\"]" +
-                    (if (mayCreate) ", \"neues_item\": {…} (optional)" else "") + "}."
+                    "NUR mit einem JSON-Objekt: {\"sag\": \"…\", \"optionen\": [\"…\"], \"effekte\": [\"…\"], " +
+                    "\"neues_item\": {…} nur wenn unten erlaubt, sonst null}."
             )
-            appendLine("CHARAKTERKARTE ${npc.name} (${npc.role}): ${npc.characterCard}")
-            appendLine()
-            appendLine(StateDigest.build(save))
-            appendLine()
             appendLine("REGELN:")
             appendLine("- sag: was die Figur sagt (1-3 Sätze, in ihrer Stimme).")
             appendLine("- optionen: 2-4 Antworten AUS SICHT DES SPIELERS, aus denen er wählt.")
             appendLine("- sag und optionen nennen Figuren, Orte und Dinge beim Namen, nie mit ihrer ID.")
-            appendLine("- effekte: nur IDs aus dieser Liste (leer, wenn nichts passiert): ${allowed.joinToString(", ")}")
-            appendLine("  fakt:<text> für einen knappen Merksatz ist immer erlaubt.")
+            appendLine("- effekte: nur IDs aus der Liste unten (leer, wenn nichts passiert); fakt:<text> für einen knappen Merksatz ist immer erlaubt.")
+            appendLine(MUTE_RULE)
+            appendLine("Bleib im Rahmen der Story. Erfinde nichts, was der Spielwelt widerspricht.")
+            appendLine()
+            append(StateDigest.header(save))
+        }
+        val dynamic = buildString {
+            appendLine("CHARAKTERKARTE ${npc.name} (${npc.role}): ${npc.characterCard}")
+            appendLine()
+            appendLine(StateDigest.body(save))
+            appendLine()
+            appendLine("ERLAUBTE EFFEKTE: ${allowed.joinToString(", ")}")
             if (mayCreate) {
                 appendLine(
                     "- neues_item + effekt \"erhalte:NEU\": Die Figur kann dem Spieler EINEN neuen, " +
                         "zur Rolle passenden Gegenstand geben. Nur wenn es die Szene wirklich verlangt."
                 )
             }
-            appendLine(MUTE_RULE)
-            knowledge?.let { appendLine(knowledgeRules(save, it)) }
-            append("Bleib im Rahmen der Story. Erfinde nichts, was der Spielwelt widerspricht.")
-        }
+            knowledge?.let { append(knowledgeRules(save, it)) }
+        }.trimEnd()
+        val system = LlmClient.Prompt(stable, dynamic)
 
         val turns = buildTurns(save, npc, chosenOption)
-        val raw = LlmClient.chat(context, system, turns, maxTokens = 1024, schema = Schemas.dialog())
+        val raw = LlmClient.chat(context, ModelRoles.Role.NARRATOR, system, turns, maxTokens = 1024, schema = Schemas.dialog())
         val parsed = try {
             parse(LlmClient.extractJson(raw), save, npc, allowed.toSet(), mayCreate)
         } catch (e: Exception) {
@@ -103,7 +109,7 @@ object DialogApi {
                     LlmClient.Turn.ROLE_USER,
                     "Deine Antwort war ungültig (${e.message}). Antworte erneut, NUR mit dem JSON-Objekt nach Schema.",
                 )
-            val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 1024, schema = Schemas.dialog())
+            val raw2 = LlmClient.chat(context, ModelRoles.Role.NARRATOR, system, retryTurns, maxTokens = 1024, schema = Schemas.dialog())
             parse(LlmClient.extractJson(raw2), save, npc, allowed.toSet(), mayCreate)
         }
         var effects = parsed.effects

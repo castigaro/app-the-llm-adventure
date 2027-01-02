@@ -147,7 +147,7 @@ class PlotPlayThroughTest {
             put("effekte", JSONArray().put("wissen:W1"))
         }))
         val told = DialogApi.turn(context, save, fisher, chosenOption = "Wie rief der Turm?")
-        assertTrue(JSONObject(server.takeRequest().body.readUtf8()).getString("system").contains("Verraten darfst du jetzt: W1"))
+        assertTrue(JSONObject(server.takeRequest().body.readUtf8()).systemText().contains("Verraten darfst du jetzt: W1"))
         GameEngine.apply(save, told.effects)
         assertEquals("Alte Fischerin", plot.progress.sources["W1"])
         assertEquals(2, plot.progress.stageIndex)

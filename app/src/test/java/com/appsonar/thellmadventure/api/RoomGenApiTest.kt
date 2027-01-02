@@ -116,6 +116,7 @@ class RoomGenApiTest {
         // Discovery is manifested as a fact
         assertTrue(save.world.facts.any { it.contains("entdeckt hinter") })
         assertEquals(1, server.requestCount)
+        assertEquals("the planner builds rooms", "claude-sonnet-5", JSONObject(server.takeRequest().body.readUtf8()).getString("model"))
     }
 
     @Test

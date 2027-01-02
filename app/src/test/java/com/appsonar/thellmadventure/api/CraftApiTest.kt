@@ -141,7 +141,9 @@ class CraftApiTest {
         assertEquals(itemsBefore, world.items.size)
         assertTrue(listOf(bench.oil, bench.flint).all { it.holder == Item.HOLDER_INVENTORY })
         assertTrue(world.recipes.single().outputItemId == null)
-        val prompt = JSONObject(server.takeRequest().body.readUtf8()).getString("system")
+        val request = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("the narrator gives the reason", "claude-haiku-5-5", request.getString("model"))
+        val prompt = request.systemText()
         assertTrue(prompt, "EIN kurzer, stimmiger Satz" in prompt && "Kein neuer Gegenstand" in prompt)
     }
 

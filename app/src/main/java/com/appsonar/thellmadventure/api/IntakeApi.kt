@@ -52,7 +52,7 @@ object IntakeApi {
         val schema = Schemas.intake()
 
         val raw = try {
-            LlmClient.chat(context, system, turns, maxTokens = MAX_TOKENS, schema = schema)
+            LlmClient.chat(context, ModelRoles.Role.PLANNER, LlmClient.Prompt(system), turns, maxTokens = MAX_TOKENS, schema = schema)
         } catch (e: Exception) {
             Log.e(TAG, "Fragen der Bestandsaufnahme nicht erhalten: $e / Ursache: ${e.cause}")
             return base.fixedIntake
@@ -70,7 +70,8 @@ object IntakeApi {
                 "Deine Antwort war ungültig (${error.message}). Antworte erneut, exakt nach Schema, nur JSON.",
             )
         return try {
-            parse(LlmClient.extractJson(LlmClient.chat(context, system, retryTurns, maxTokens = MAX_TOKENS, schema = schema)))
+            val again = LlmClient.chat(context, ModelRoles.Role.PLANNER, LlmClient.Prompt(system), retryTurns, maxTokens = MAX_TOKENS, schema = schema)
+            parse(LlmClient.extractJson(again))
         } catch (e: Exception) {
             Log.e(TAG, "Fragen der Bestandsaufnahme auch im zweiten Versuch unbrauchbar: $e / Ursache: ${e.cause}")
             base.fixedIntake
