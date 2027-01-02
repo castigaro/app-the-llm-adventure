@@ -92,7 +92,8 @@ object StorySynthApi {
 
         val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, user))
         val schema = Schemas.storySynthesis()
-        val raw = LlmClient.chat(context, system, turns, MAX_TOKENS, schema, LlmRequestParams.Effort.HIGH)
+        val prompt = LlmClient.Prompt(system)
+        val raw = LlmClient.chat(context, ModelRoles.Role.PLANNER, prompt, turns, MAX_TOKENS, schema, LlmRequestParams.Effort.HIGH)
         val first = runCatching { build(LlmClient.extractJson(raw), base) }
         first.getOrNull()?.takeIf { it.plotErrors.isEmpty() }?.let { return it.save }
 
@@ -107,7 +108,7 @@ object StorySynthApi {
                 "$feedback Antworte erneut mit der vollständigen Antwort, exakt nach Schema, nur JSON.",
             )
         val second = runCatching {
-            val raw2 = LlmClient.chat(context, system, retryTurns, MAX_TOKENS, schema, LlmRequestParams.Effort.HIGH)
+            val raw2 = LlmClient.chat(context, ModelRoles.Role.PLANNER, prompt, retryTurns, MAX_TOKENS, schema, LlmRequestParams.Effort.HIGH)
             build(LlmClient.extractJson(raw2), base, goalFallback = true)
         }
         // Both answers are paid for: a usable story beats no story, its plot is already valid or minimal.

@@ -84,8 +84,11 @@ object RoomGenApi {
             appendLine(Frame.catalogText())
             appendLine(PLACE_RULE)
             appendLine()
-            appendLine(StateDigest.build(save))
+            append(StateDigest.header(save))
         }
+        // The planner at low effort: the engine already guarantees the plot placements and
+        // checks every place, so a thinking pass would only make each door wait longer.
+        val prompt = LlmClient.Prompt(system, StateDigest.body(save))
         val user = buildString {
             append(userIntro)
             appendLine("fakt: EIN knapper Satz, was dieser Raum zur Geschichte beiträgt.")
@@ -94,7 +97,7 @@ object RoomGenApi {
         }
 
         val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, user))
-        val raw = LlmClient.chat(context, system, turns, maxTokens = 4096, schema = Schemas.roomGeneration())
+        val raw = LlmClient.chat(context, ModelRoles.Role.PLANNER, prompt, turns, maxTokens = 4096, schema = Schemas.roomGeneration())
         return try {
             buildFrom(LlmClient.extractJson(raw), PlotPlacer.tags(save, placements))
         } catch (e: Exception) {
@@ -105,7 +108,7 @@ object RoomGenApi {
                     LlmClient.Turn.ROLE_USER,
                     "Deine Antwort war ungültig (${e.message}). Antworte erneut, exakt nach Schema, nur JSON.",
                 )
-            val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 4096, schema = Schemas.roomGeneration())
+            val raw2 = LlmClient.chat(context, ModelRoles.Role.PLANNER, prompt, retryTurns, maxTokens = 4096, schema = Schemas.roomGeneration())
             buildFrom(LlmClient.extractJson(raw2), PlotPlacer.tags(save, placements))
         }
     }

@@ -38,8 +38,10 @@ object ParcelGenApi {
             appendLine(Frame.catalogText())
             appendLine(RoomGenApi.PLACE_RULE)
             appendLine()
-            appendLine(StateDigest.build(save))
+            append(StateDigest.header(save))
         }
+        // The planner at low effort, as for rooms: the engine guarantees the plot placements.
+        val prompt = LlmClient.Prompt(system, StateDigest.body(save))
         val user = buildString {
             appendLine("Der Spieler betritt unerforschtes Land: die Parzelle am Raster ($gx,$gy).")
             val seams = seamLines(world, gx, gy)
@@ -65,7 +67,7 @@ object ParcelGenApi {
         val turns = listOf(LlmClient.Turn(LlmClient.Turn.ROLE_USER, user))
         // 8192: 12 terrain rows + buildings + props (all fields required in the
         // schema) easily exceed 2048 tokens.
-        val raw = LlmClient.chat(context, system, turns, maxTokens = 8192, schema = Schemas.parcelGeneration())
+        val raw = LlmClient.chat(context, ModelRoles.Role.PLANNER, prompt, turns, maxTokens = 8192, schema = Schemas.parcelGeneration())
         return try {
             build(LlmClient.extractJson(raw), save, gx, gy, PlotPlacer.tags(save, placements))
         } catch (e: Exception) {
@@ -76,7 +78,7 @@ object ParcelGenApi {
                     LlmClient.Turn.ROLE_USER,
                     "Deine Antwort war ungültig (${e.message}). Antworte erneut, exakt nach Schema, nur JSON.",
                 )
-            val raw2 = LlmClient.chat(context, system, retryTurns, maxTokens = 8192, schema = Schemas.parcelGeneration())
+            val raw2 = LlmClient.chat(context, ModelRoles.Role.PLANNER, prompt, retryTurns, maxTokens = 8192, schema = Schemas.parcelGeneration())
             build(LlmClient.extractJson(raw2), save, gx, gy, PlotPlacer.tags(save, placements))
         }
     }

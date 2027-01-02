@@ -112,7 +112,7 @@ class DialogApiTest {
         put("effekte", JSONArray(effects.toList()))
     }.toString())
 
-    private fun system(): String = JSONObject(server.takeRequest().body.readUtf8()).getString("system")
+    private fun system(): String = JSONObject(server.takeRequest().body.readUtf8()).systemText()
 
     /** Jorin is the plot's fisher F1; [hintStage] is the stage index whose hints hold her signal. */
     private fun plotFigure(hintStage: Int = 0): Pair<GameSave, Npc> {
@@ -124,6 +124,27 @@ class DialogApiTest {
         save.world.plot = Plot(base.elements, base.locks, base.recipes, stages, base.secrets, base.finale, base.start)
             .also { it.bindings["F1"] = npc.id }
         return save to npc
+    }
+
+    @Test
+    fun `the narrator speaks for figures behind a stable cached prefix`() {
+        val (save, npc) = saveWithNpc("Wächter")
+        server.enqueue(say("Was willst du?"))
+        server.enqueue(say("Nun?"))
+
+        DialogApi.turn(context, save, npc, chosenOption = "Wer bist du?")
+        save.world.addFact("Der Wind dreht")
+        DialogApi.turn(context, save, npc, chosenOption = "Und sonst?")
+
+        val first = JSONObject(server.takeRequest().body.readUtf8())
+        val second = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("claude-haiku-5-5", first.getString("model"))
+        val stableFirst = first.getJSONArray("system").getJSONObject(0)
+        val stableSecond = second.getJSONArray("system").getJSONObject(0)
+        assertEquals("ephemeral", stableFirst.getJSONObject("cache_control").getString("type"))
+        assertEquals("byte-identical across calls", stableFirst.getString("text"), stableSecond.getString("text"))
+        assertTrue(second.getJSONArray("system").getJSONObject(1).getString("text").contains("Der Wind dreht"))
+        assertFalse(stableSecond.getString("text").contains("Der Wind dreht"))
     }
 
     @Test

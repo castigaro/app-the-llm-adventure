@@ -108,6 +108,7 @@ class ParcelGenApiTest {
         // Discovery is manifested as a fact
         assertTrue(save.world.facts.any { it.contains("aufgedeckt") })
         assertEquals(1, server.requestCount)
+        assertEquals("the planner builds parcels", "claude-sonnet-5", JSONObject(server.takeRequest().body.readUtf8()).getString("model"))
     }
 
     @Test

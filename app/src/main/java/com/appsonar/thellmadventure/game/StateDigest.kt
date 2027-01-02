@@ -18,22 +18,32 @@ import com.appsonar.thellmadventure.world.Room
  */
 object StateDigest {
 
-    fun build(save: GameSave): String {
-        val world = save.world
-        val sb = StringBuilder()
+    /** The whole digest: [header] and [body]. */
+    fun build(save: GameSave): String = header(save) + "\n" + body(save)
 
-        sb.appendLine(
+    /**
+     * The part that stays the same for the whole run (frame and story) – it
+     * belongs to the cached, stable part of a prompt.
+     */
+    fun header(save: GameSave): String = buildString {
+        append(
             "RAHMEN: Requisiten/Farben/Icons nur aus dem Katalog. " +
                 "Effekte nur aus der Whitelist."
         )
-        world.story?.let { story ->
-            sb.appendLine(
-                "STORY „${story.title}“: ${story.premise} " +
+        save.world.story?.let { story ->
+            append(
+                "\nSTORY „${story.title}“: ${story.premise} " +
                     "GEHEIMES ZIEL: ${story.secretGoal.type.name.lowercase()} ${story.secretGoal.goalId}" +
                     (story.secretGoal.stateKey?.let { ".$it" } ?: "") +
                     " (${story.secretGoal.paraphrase})"
             )
         }
+    }
+
+    /** The part that changes with every step: the plot, places, figures, inventory, facts, player. */
+    fun body(save: GameSave): String {
+        val world = save.world
+        val sb = StringBuilder()
         plotSection(save)?.let { sb.appendLine(it) }
 
         // Outdoor map: current parcel + neighbors as a full line, the rest by name

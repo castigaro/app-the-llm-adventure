@@ -43,22 +43,25 @@ object CraftApi {
             return Result(false, known.text.ifBlank { context.getString(R.string.craft_impossible) }, null)
         }
 
-        val system = buildString {
+        val stable = buildString {
             appendLine(
                 "Du bist der Erzähler eines deutschsprachigen Adventures. Der Spieler versucht an der Werkbank, " +
                     "zwei Gegenstände zu verbinden, doch das ergibt nichts. Antworte NUR mit JSON: {\"text\": \"…\"}."
             )
-            appendLine(StateDigest.build(save))
-            appendLine()
             appendLine("REGELN:")
             appendLine("- text: EIN kurzer, stimmiger Satz, warum diese beiden Dinge nicht zusammenpassen.")
             appendLine("- Kein neuer Gegenstand, keine Wirkung, kein Hinweis auf die Lösung eines Rätsels.")
-            append("- Nenne Dinge beim Namen, nie mit ihrer ID.")
+            appendLine("- Nenne Dinge beim Namen, nie mit ihrer ID.")
+            appendLine()
+            append(StateDigest.header(save))
         }
         val turns = listOf(
             LlmClient.Turn(LlmClient.Turn.ROLE_USER, "Der Spieler verbindet: ${inputs.joinToString(" und ") { "„${it.name}“" }}."),
         )
-        val raw = LlmClient.chat(context, system, turns, maxTokens = 512, schema = Schemas.craftRefusal())
+        val raw = LlmClient.chat(
+            context, ModelRoles.Role.NARRATOR, LlmClient.Prompt(stable, StateDigest.body(save)), turns,
+            maxTokens = 512, schema = Schemas.craftRefusal(),
+        )
         val text = PlayerText.withoutIds(LlmClient.extractJson(raw).optString("text")).take(200)
             .ifBlank { context.getString(R.string.craft_impossible) }
         // Cached as a recipe without result – from now on without an API call.

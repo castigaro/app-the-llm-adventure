@@ -169,11 +169,11 @@ class StorySynthApiTest {
 
         val withSchema = JSONObject(server.takeRequest().body.readUtf8())
         assertTrue(withSchema.getJSONObject("output_config").has("format"))
-        assertTrue("\"zielItem\": {" !in withSchema.getString("system"))
+        assertTrue("\"zielItem\": {" !in withSchema.systemText())
         val withoutSchema = JSONObject(server.takeRequest().body.readUtf8())
         // output_config still carries the effort, but no format any more.
         assertTrue(withoutSchema.optJSONObject("output_config")?.has("format") != true)
-        assertTrue("\"zielItem\": {" in withoutSchema.getString("system"))
+        assertTrue("\"zielItem\": {" in withoutSchema.systemText())
     }
 
     @Test
@@ -267,6 +267,8 @@ class StorySynthApiTest {
         synthesize()
 
         val request = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("the planner weaves the story", "claude-sonnet-5", request.getString("model"))
+        assertTrue("the long call streams", request.getBoolean("stream"))
         assertEquals("high", request.getJSONObject("output_config").getString("effort"))
         assertTrue(request.getJSONObject("output_config").has("format"))
         val prompt = userPrompt(request)

@@ -71,7 +71,7 @@ class LlmClientTest {
         server.enqueue(MockResponse().setResponseCode(529).setBody("""{"error":{"message":"Overloaded"}}"""))
         server.enqueue(MockResponse().setBody(anthropicBody("wieder da")))
 
-        val response = LlmClient.chat(context, "sys", listOf(LlmClient.Turn("user", "hi")))
+        val response = LlmClient.chat(context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")))
 
         assertEquals("wieder da", response)
         assertEquals(2, server.requestCount)
@@ -84,7 +84,7 @@ class LlmClientTest {
             server.enqueue(MockResponse().setResponseCode(529).setBody("""{"error":{"message":"Overloaded"}}"""))
         }
 
-        val result = runCatching { LlmClient.chat(context, "sys", listOf(LlmClient.Turn("user", "hi"))) }
+        val result = runCatching { LlmClient.chat(context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi"))) }
 
         assertTrue(result.isFailure)
         assertEquals(3, server.requestCount)
@@ -100,7 +100,7 @@ class LlmClientTest {
         }.toString()))
         server.enqueue(MockResponse().setBody(anthropicBody("da bin ich")))
 
-        val response = LlmClient.chat(context, "sys", listOf(LlmClient.Turn("user", "hi")))
+        val response = LlmClient.chat(context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")))
 
         assertEquals("da bin ich", response)
         assertEquals(2, server.requestCount)
@@ -112,7 +112,7 @@ class LlmClientTest {
         server.enqueue(MockResponse().setBody(anthropicBody("hallo")))
 
         val schema = JSONObject().put("type", "object")
-        val response = LlmClient.chat(context, "sys", listOf(LlmClient.Turn("user", "hi")), 2048, schema)
+        val response = LlmClient.chat(context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")), 2048, schema)
 
         assertEquals("hallo", response)
         val request = server.takeRequest()
@@ -129,7 +129,7 @@ class LlmClientTest {
         useOpenAi()
         server.enqueue(MockResponse().setBody(openAiBody("moin")))
 
-        val response = LlmClient.chat(context, "sys", listOf(LlmClient.Turn("user", "hi")), 1024, JSONObject().put("type", "object"))
+        val response = LlmClient.chat(context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")), 1024, JSONObject().put("type", "object"))
 
         assertEquals("moin", response)
         val request = server.takeRequest()
@@ -149,7 +149,7 @@ class LlmClientTest {
         ))
         server.enqueue(MockResponse().setBody(anthropicBody("ohne schema")))
 
-        val response = LlmClient.chat(context, "sys", listOf(LlmClient.Turn("user", "hi")), 1024, JSONObject().put("type", "object"))
+        val response = LlmClient.chat(context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")), 1024, JSONObject().put("type", "object"))
 
         assertEquals("ohne schema", response)
         server.takeRequest() // first one (with schema)
@@ -174,7 +174,7 @@ class LlmClientTest {
     }
 
     private fun ask(schema: JSONObject? = null) =
-        LlmClient.chat(context, "sys", listOf(LlmClient.Turn("user", "hi")), 1024, schema)
+        LlmClient.chat(context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")), 1024, schema)
 
     @Test
     fun `Sonnet 5 requests without a thinking phase`() {
@@ -288,9 +288,108 @@ class LlmClientTest {
         ProviderSettings.resetCost(context, ProviderSettings.PROVIDER_ANTHROPIC)
         server.enqueue(MockResponse().setBody(anthropicBody("x")))
 
-        LlmClient.chat(context, "sys", listOf(LlmClient.Turn("user", "hi")), 1024)
+        LlmClient.chat(context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")), 1024)
 
         assertTrue(ProviderSettings.getCostMicros(context, ProviderSettings.PROVIDER_ANTHROPIC) >= 0)
+    }
+
+    // ---- Model roles, prompt cache, streaming ------------------------------------
+
+    private fun sse(text: String) = MockResponse().setHeader("Content-Type", "text/event-stream").setBody(text)
+
+    private fun chatAs(role: ModelRoles.Role, prompt: LlmClient.Prompt = LlmClient.Prompt("sys")) =
+        LlmClient.chat(context, role, prompt, listOf(LlmClient.Turn("user", "hi")), 1024)
+
+    @Test
+    fun `the narrator role asks the narrator model and is billed with its price`() {
+        useAnthropic("claude-sonnet-5-6")
+        ProviderSettings.resetCost(context, ProviderSettings.PROVIDER_ANTHROPIC)
+        val million = JSONObject(anthropicBody("ok")).put("usage", JSONObject().put("input_tokens", 1_000_000).put("output_tokens", 0))
+        server.enqueue(MockResponse().setBody(million.toString()))
+        server.enqueue(MockResponse().setBody(million.toString()))
+
+        chatAs(ModelRoles.Role.NARRATOR)
+        val narratorCost = ProviderSettings.getCostMicros(context, ProviderSettings.PROVIDER_ANTHROPIC)
+        chatAs(ModelRoles.Role.PLANNER)
+        val plannerCost = ProviderSettings.getCostMicros(context, ProviderSettings.PROVIDER_ANTHROPIC) - narratorCost
+
+        assertEquals("claude-haiku-5-5", JSONObject(server.takeRequest().body.readUtf8()).getString("model"))
+        assertEquals("claude-sonnet-5-6", JSONObject(server.takeRequest().body.readUtf8()).getString("model"))
+        assertEquals("Haiku: 0.10 dollars per million", 100_000L, narratorCost)
+        assertEquals("Sonnet: 2 dollars per million", 2_000_000L, plannerCost)
+    }
+
+    @Test
+    fun `the stable part of the system prompt is marked for the cache`() {
+        useAnthropic("claude-sonnet-5-6")
+        server.enqueue(MockResponse().setBody(anthropicBody("ok")))
+
+        chatAs(ModelRoles.Role.PLANNER, LlmClient.Prompt("REGELN", "ZUSTAND"))
+
+        val system = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("system")
+        assertEquals(2, system.length())
+        assertEquals("REGELN", system.getJSONObject(0).getString("text"))
+        assertEquals("ephemeral", system.getJSONObject(0).getJSONObject("cache_control").getString("type"))
+        assertEquals("ZUSTAND", system.getJSONObject(1).getString("text"))
+        assertTrue(!system.getJSONObject(1).has("cache_control"))
+    }
+
+    @Test
+    fun `OpenAI gets the stable part first in one system message`() {
+        useOpenAi("gpt-6.2-sol")
+        server.enqueue(MockResponse().setBody(openAiBody("ok")))
+
+        chatAs(ModelRoles.Role.PLANNER, LlmClient.Prompt("REGELN", "ZUSTAND"))
+
+        val messages = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages")
+        assertEquals("REGELN\n\nZUSTAND", messages.getJSONObject(0).getString("content"))
+    }
+
+    @Test
+    fun `a high effort call streams and reads the event stream`() {
+        useAnthropic("claude-sonnet-5-6")
+        ProviderSettings.resetCost(context, ProviderSettings.PROVIDER_ANTHROPIC)
+        server.enqueue(sse(StreamFixtures.anthropic("""{"ok": true}""")))
+
+        val text = LlmClient.chat(
+            context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")),
+            1024, effort = com.appsonar.common.llm.LlmRequestParams.Effort.HIGH,
+        )
+
+        assertEquals("""{"ok": true}""", text)
+        assertTrue(JSONObject(server.takeRequest().body.readUtf8()).getBoolean("stream"))
+        assertTrue(ProviderSettings.getCostMicros(context, ProviderSettings.PROVIDER_ANTHROPIC) > 0)
+    }
+
+    @Test
+    fun `a streamed failed schema and an overloaded stream are retried`() {
+        useAnthropic("claude-sonnet-5-6")
+        server.enqueue(sse(StreamFixtures.anthropic("{kaputt", stopReason = "schema_enforcement_failed")))
+        server.enqueue(sse(StreamFixtures.anthropicOverloaded()))
+        server.enqueue(sse(StreamFixtures.anthropic("""{"ok": true}""")))
+
+        val text = LlmClient.chat(
+            context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")),
+            1024, schema = JSONObject().put("type", "object"), effort = com.appsonar.common.llm.LlmRequestParams.Effort.HIGH,
+        )
+
+        assertEquals("""{"ok": true}""", text)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun `an OpenAI high effort call streams too`() {
+        useOpenAi("gpt-6.2-sol")
+        server.enqueue(sse(StreamFixtures.openAi("""{"ok": true}""")))
+
+        val text = LlmClient.chat(
+            context, ModelRoles.Role.PLANNER, LlmClient.Prompt("sys"), listOf(LlmClient.Turn("user", "hi")),
+            1024, effort = com.appsonar.common.llm.LlmRequestParams.Effort.HIGH,
+        )
+
+        assertEquals("""{"ok": true}""", text)
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        assertTrue(body.getBoolean("stream") && body.getJSONObject("stream_options").getBoolean("include_usage"))
     }
 
     @Test
