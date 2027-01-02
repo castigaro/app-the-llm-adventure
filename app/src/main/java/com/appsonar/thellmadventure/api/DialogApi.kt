@@ -57,7 +57,7 @@ object DialogApi {
                 learned = listOf(knowledge.revealable.first().id)
                 save.dialogCache[cacheKey] = CachedTurn(cached.say, cached.options, learned)
             }
-            return Turn(cached.say, cached.options, learned.map { Effect.LearnKnowledge(it, npc.name) })
+            return Turn(cached.say, cached.options, learned.map { Effect.LearnKnowledge(it, npc.name, npc.id) })
         }
         val allowed = WhitelistCatalog.forDialog(save, npc)
         val mayCreate = mayCreate(save, npc)
@@ -72,6 +72,15 @@ object DialogApi {
             appendLine("REGELN:")
             appendLine("- sag: was die Figur sagt (1-3 Sätze, in ihrer Stimme).")
             appendLine("- optionen: 2-4 Antworten AUS SICHT DES SPIELERS, aus denen er wählt.")
+            appendLine(
+                "- optionen setzen das Gespräch fort (Fragen, Angebote, Gegenstände zeigen) – keine Abschiede und " +
+                    "kein Weggehen: fürs Beenden hat das Spiel einen eigenen Knopf."
+            )
+            appendLine(
+                "- Wiederhole keine Hinweise, die im Gespräch schon gefallen sind. Weiß die Figur zum aktuellen Ziel " +
+                    "nichts Neues, sagt sie das kurz und bietet ein anderes Thema an (ihr Leben, den Ort, die " +
+                    "Geschichte), statt im Kreis zu reden."
+            )
             appendLine("- sag und optionen nennen Figuren, Orte und Dinge beim Namen, nie mit ihrer ID.")
             appendLine("- effekte: nur IDs aus der Liste unten (leer, wenn nichts passiert); fakt:<text> für einen knappen Merksatz ist immer erlaubt.")
             appendLine(MUTE_RULE)
@@ -117,7 +126,7 @@ object DialogApi {
         if (knowledge != null && chosenOption != null && knowledge.revealable.isNotEmpty()) {
             val revealed = effects.any { it is Effect.LearnKnowledge }
             if (PlotEngine.noteTalk(save, npc.id, revealed)) {
-                effects = effects + Effect.LearnKnowledge(knowledge.revealable.first().id, npc.name)
+                effects = effects + Effect.LearnKnowledge(knowledge.revealable.first().id, npc.name, npc.id)
             }
         }
         save.dialogCache[cacheKey] = CachedTurn(
@@ -144,7 +153,10 @@ object DialogApi {
     private fun knowledgeRules(save: GameSave, knowledge: PlotEngine.FigureKnowledge): String = buildString {
         appendLine("ROTER FADEN – DEIN WISSEN (du bist darin „${knowledge.figure.name}“):")
         if (knowledge.revealable.isEmpty()) {
-            appendLine("- Verraten kannst du gerade nichts Neues.")
+            appendLine(
+                "- Zum aktuellen Ziel weißt du gerade nichts Neues: sag das kurz, wenn danach gefragt wird, " +
+                    "wiederhole keine alten Hinweise und sprich lieber über etwas anderes."
+            )
         } else {
             knowledge.revealable.forEach { element ->
                 appendLine(
@@ -163,6 +175,21 @@ object DialogApi {
                 "; nichts über spätere Etappen, keine Lösung rundheraus."
         )
     }
+
+    /** An option that says goodbye or walks away – conservative, so real questions stay. */
+    internal fun isFarewell(option: String): Boolean {
+        val text = option.lowercase().trim()
+        if (FAREWELL.containsMatchIn(text)) return true
+        // A stage direction like "(Du gehst deines Weges.)" or "(Ohne ein Wort weitergehen.)".
+        return text.startsWith("(") && LEAVING.containsMatchIn(text)
+    }
+
+    private val FAREWELL = Regex(
+        """\b(bis bald|bis später|bis spaeter|bis dann|bis zum nächsten mal|auf wiedersehen|leb wohl|lebt wohl|lebewohl|""" +
+            """tschüss|tschüs|tschuess|adieu|ich muss (jetzt |nun )?los|ich gehe jetzt|ich geh jetzt|ich verabschiede|""" +
+            """ich (sehe|schaue) mich (hier |noch |etwas |ein wenig )?um|deines weges|meines weges|weitergehen)\b"""
+    )
+    private val LEAVING = Regex("""\b(gehst|gehen|gehe|geht|verlässt|verlassen|wendest dich ab|wende mich ab)\b""")
 
     /** Whether a figure speaks is the AI's reading of its card; the rule is always there. */
     internal const val MUTE_RULE =
@@ -211,12 +238,15 @@ object DialogApi {
     ): Turn {
         val say = PlayerText.withoutIds(json.optString("sag")).ifBlank { "…" }.take(400)
         val options = mutableListOf<String>()
+        var farewells = 0
         json.optJSONArray("optionen")?.let { arr ->
             for (i in 0 until minOf(arr.length(), 4)) {
-                PlayerText.withoutIds(arr.optString(i)).takeIf { it.isNotBlank() }?.let { options.add(it.take(120)) }
+                val option = PlayerText.withoutIds(arr.optString(i)).takeIf { it.isNotBlank() } ?: continue
+                // A farewell would only start another AI turn; the leave button ends the talk.
+                if (isFarewell(option)) farewells++ else options.add(option.take(120))
             }
         }
-        if (options.isEmpty()) options.add("Verstehe.")
+        if (options.isEmpty() && farewells == 0) options.add("Verstehe.")
 
         val reported = mutableListOf<String>()
         json.optJSONArray("effekte")?.let { arr ->
@@ -241,7 +271,7 @@ object DialogApi {
         }
         val normalized = reported.map { if (it.trim() == "erhalte:NEU") "erhalte:${newItemId ?: "-"}" else it }
 
-        val effects = WhitelistCatalog.resolve(save, normalized, allowed, newItemId, source = npc.name)
+        val effects = WhitelistCatalog.resolve(save, normalized, allowed, newItemId, source = npc.name, sourceId = npc.id)
         return Turn(say, options, effects)
     }
 

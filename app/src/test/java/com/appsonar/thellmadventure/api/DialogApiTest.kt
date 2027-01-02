@@ -147,6 +147,49 @@ class DialogApiTest {
         assertFalse(stableSecond.getString("text").contains("Der Wind dreht"))
     }
 
+    private fun options(vararg options: String) = anthropic(JSONObject().apply {
+        put("sag", "Hm.")
+        put("optionen", JSONArray(options.toList()))
+        put("effekte", JSONArray())
+    }.toString())
+
+    @Test
+    fun `farewells are not offered, the leave button ends the talk`() {
+        val (save, npc) = saveWithNpc("Fischerin")
+        server.enqueue(options("Bis bald, Fenna.", "Was weißt du über den Turm?", "(Du gehst deines Weges.)", "(Ohne ein weiteres Wort weitergehen.)"))
+        server.enqueue(options("Leb wohl.", "Danke, ich sehe mich um.", "Tschüss!"))
+
+        val mixed = DialogApi.turn(context, save, npc, chosenOption = "Hallo?")
+        val onlyFarewells = DialogApi.turn(context, save, npc, chosenOption = "Noch etwas?")
+
+        assertEquals(listOf("Was weißt du über den Turm?"), mixed.options)
+        assertTrue("nothing to choose that would call the AI again", onlyFarewells.options.isEmpty())
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `real questions are no farewells`() {
+        listOf("Kennst du den Weg zum Turm?", "Gehst du oft zum Hafen?", "Zeig mir die Laterne.").forEach {
+            assertFalse(it, DialogApi.isFarewell(it))
+        }
+        listOf("Auf Wiedersehen!", "Ich muss jetzt los.", "(Du wendest dich ab und gehst.)").forEach {
+            assertTrue(it, DialogApi.isFarewell(it))
+        }
+    }
+
+    @Test
+    fun `every figure is told not to say goodbye and not to repeat hints`() {
+        val (save, npc) = plotFigure(hintStage = 1)
+        server.enqueue(say("Nichts Neues."))
+
+        DialogApi.turn(context, save, npc, chosenOption = "Und sonst?")
+
+        val prompt = system()
+        assertTrue(prompt, "keine Abschiede und kein Weggehen" in prompt)
+        assertTrue(prompt, "Wiederhole keine Hinweise, die im Gespräch schon gefallen sind" in prompt)
+        assertTrue(prompt, "Zum aktuellen Ziel weißt du gerade nichts Neues" in prompt)
+    }
+
     @Test
     fun `a plot figure reveals its knowledge through wissen`() {
         val (save, npc) = plotFigure()

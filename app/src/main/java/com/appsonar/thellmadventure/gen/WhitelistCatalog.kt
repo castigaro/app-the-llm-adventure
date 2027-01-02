@@ -69,6 +69,7 @@ object WhitelistCatalog {
         allowed: Set<String>,
         newItemId: String? = null,
         source: String = "",
+        sourceId: String? = null,
     ): List<Effect> {
         val world = save.world
         val effects = mutableListOf<Effect>()
@@ -98,7 +99,7 @@ object WhitelistCatalog {
                 id.startsWith("zustand:") -> parseState(id)?.let { (propId, key, value) ->
                     effects.add(Effect.SetPropState(propId, key, value))
                 }
-                id.startsWith("wissen:") -> effects.add(Effect.LearnKnowledge(id.removePrefix("wissen:"), source))
+                id.startsWith("wissen:") -> effects.add(Effect.LearnKnowledge(id.removePrefix("wissen:"), source, sourceId))
             }
         }
         return effects

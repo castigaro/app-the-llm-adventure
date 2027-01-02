@@ -35,6 +35,7 @@ import com.appsonar.thellmadventure.background.AiService
 import com.appsonar.thellmadventure.render.IsoView
 import com.appsonar.thellmadventure.ui.CraftingController
 import com.appsonar.thellmadventure.ui.DiaryText
+import com.appsonar.thellmadventure.ui.PlotNoticeText
 import com.appsonar.thellmadventure.ui.InventoryBarAdapter
 import com.appsonar.thellmadventure.ui.InventoryListAdapter
 import com.appsonar.thellmadventure.ui.InventoryRow
@@ -45,7 +46,6 @@ import com.appsonar.thellmadventure.world.Item
 import com.appsonar.thellmadventure.world.ItemRole
 import com.appsonar.thellmadventure.world.Limits
 import com.appsonar.thellmadventure.world.Npc
-import com.appsonar.thellmadventure.world.PlotNotice
 import com.appsonar.thellmadventure.world.Prop
 import com.appsonar.thellmadventure.world.PropType
 import com.appsonar.thellmadventure.world.Room
@@ -785,15 +785,7 @@ class GameActivity : AppCompatActivity(), IsoView.Listener {
 
     /** Tells the player what the plot engine did during the last state change (already saved). */
     private fun announcePlot() {
-        val lines = PlotEngine.drainNotices(save).map { notice ->
-            when (notice) {
-                is PlotNotice.StageCompleted -> getString(R.string.plot_stage_done, notice.title)
-                is PlotNotice.ItemGranted ->
-                    getString(R.string.plot_item_granted, save.world.items[notice.itemId]?.name ?: notice.itemId)
-                is PlotNotice.KnowledgeLearned -> getString(R.string.plot_knowledge_learned, notice.name)
-                is PlotNotice.LockOpened -> getString(R.string.plot_lock_opened, notice.name)
-            }
-        }
+        val lines = PlotNoticeText.lines(this, save, PlotEngine.drainNotices(save))
         if (lines.isEmpty()) return
         val text = lines.joinToString("\n")
         // Silent: speaking would cut off the line that caused it.
